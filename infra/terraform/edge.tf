@@ -24,14 +24,18 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "main" {
 
 locals {
   web = "http://traefik.kube-system:80"
-  hosts = {
-    (var.domain)            = local.web
-    "api.${var.domain}"     = local.web
-    "dev.${var.domain}"     = local.web
-    "api-dev.${var.domain}" = local.web
-    "obs.${var.domain}"     = local.web
-    "cluster.${var.domain}" = "https://kubernetes.default:443"
-  }
+  hosts = merge(
+    {
+      (var.domain)            = local.web
+      "api.${var.domain}"     = local.web
+      "dev.${var.domain}"     = local.web
+      "api-dev.${var.domain}" = local.web
+    },
+    var.expose_operations ? {
+      "obs.${var.domain}"     = local.web
+      "cluster.${var.domain}" = "https://kubernetes.default:443"
+    } : {},
+  )
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
