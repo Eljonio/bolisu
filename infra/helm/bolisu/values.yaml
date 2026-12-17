@@ -56,3 +56,5 @@ keysSecret: bolisu-keys
 
 # OpenTelemetry Collector address. Empty switches telemetry off.
 otlpEndpoint: http://collector.observability:4318
+# Share of requests that leave a trace. Metrics and logs always cover all of them.
+traceShare: 0.1

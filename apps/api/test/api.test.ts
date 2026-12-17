@@ -17,6 +17,18 @@ const name = `bolisu_test_${process.pid}`;
 const databaseUrl = Object.assign(new URL(admin), { pathname: `/${name}` }).href;
 const PUBLIC_URL = "https://bolisu.test";
 
+const config = {
+  databaseUrl,
+  publicUrl: PUBLIC_URL,
+  port: 0,
+  poolSize: 10,
+  rateLimitPerMinute: 10_000,
+  sessionDays: 1,
+  receiptsPerDay: 2,
+  gemini: null,
+  telegram: null,
+};
+
 let app: FastifyInstance;
 let db: Db;
 const sent: { method: string; body: Record<string, unknown> }[] = [];
@@ -40,17 +52,7 @@ before(async () => {
     return { username: "bolisu_test_bot" } as T;
   };
   app = await buildApp(
-    {
-      databaseUrl,
-      publicUrl: PUBLIC_URL,
-      port: 0,
-      poolSize: 10,
-      rateLimitPerMinute: 10_000,
-      sessionDays: 1,
-      receiptsPerDay: 2,
-      gemini: null,
-      telegram: null,
-    },
+    config,
     store,
     async () => ({ title: "Magnum", amount: 1245050, currency: "KZT" }),
     new TelegramBot(store, telegram, WEBHOOK_SECRET),
@@ -249,6 +251,43 @@ test("bad input and forged requests are refused", async () => {
     },
   );
   assert.equal(forged.status, 403);
+});
+
+test("a made-up forwarded address does not reset the rate limit", async () => {
+  const strict = await buildApp({ ...config, rateLimitPerMinute: 3 }, new Store(db, 1), null, null);
+  const visit = (spoofed: string) =>
+    strict
+      .inject({ url: "/v1/features", headers: { "x-forwarded-for": `${spoofed}, 203.0.113.9` } })
+      .then((response) => response.statusCode);
+  const answers = [];
+  for (const spoofed of ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]) {
+    answers.push(await visit(spoofed));
+  }
+  await strict.close();
+  assert.deepEqual(answers, [200, 200, 200, 429]);
+});
+
+test("hostile text is stored and returned as plain text", async () => {
+  const { id, owner, ids, expenses } = await flat("Aida", "Bek");
+  const title = `'); drop table entries; -- <img src=x onerror=alert(1)>`;
+  const { status } = await owner.write(expenses, {
+    ...expense(ids[0] as string, ids, 900),
+    title,
+  });
+  assert.equal(status, 201);
+  type Page = { entries: Schemas["Entry"][] };
+  const page = await owner.call<Page>("GET", `/v1/groups/${id}/entries`);
+  assert.equal(page.body.entries[0]?.title, title);
+});
+
+test("simultaneous joins create one membership", async () => {
+  const { id, inviteToken, owner } = await flat("Aida");
+  const guest = await signIn("Bek");
+  const joins = await Promise.all(
+    Array.from({ length: 10 }, () => guest.call("POST", `/v1/invites/${inviteToken}`)),
+  );
+  assert.deepEqual([...new Set(joins.map((join) => join.status))], [200]);
+  assert.equal((await owner.group(id)).members.length, 2);
 });
 
 test("the database refuses an unbalanced entry", async () => {
