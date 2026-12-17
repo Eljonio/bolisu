@@ -15,9 +15,9 @@ npm run check
 
 ## Layout
 
-| Path | Contents |
-| --- | --- |
+| Path              | Contents                                              |
+| ----------------- | ----------------------------------------------------- |
 | `packages/ledger` | Double-entry ledger, split rules, debt simplification |
-| `apps` | API and web app |
-| `docs` | Product, specs, agents, load testing, infrastructure |
-| `infra` | Terraform and Helm |
+| `apps`            | API and web app                                       |
+| `docs`            | Product, specs, agents, load testing, infrastructure  |
+| `infra`           | Terraform and Helm                                    |
