@@ -47,6 +47,8 @@ type NewEntry = {
 export class Store {
   readonly #db: Db;
   readonly #sessionDays: number;
+  readonly #active = new Set<string>();
+  #activeDay = "";
 
   constructor(db: Db, sessionDays: number) {
     this.#db = db;
@@ -88,10 +90,26 @@ export class Store {
     await this.#db.query("delete from sessions where token_hash = $1", [hash(secret)]);
   }
 
+  /** Once a day per person is enough, so later views of the same day skip the database. */
   async markActive(userId: string): Promise<void> {
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== this.#activeDay) {
+      this.#activeDay = today;
+      this.#active.clear();
+    }
+    if (this.#active.has(userId)) return;
     await this.#db.query("insert into activity (user_id) values ($1) on conflict do nothing", [
       userId,
     ]);
+    this.#active.add(userId);
+  }
+
+  async #assertMember(userId: string, groupId: string, tx: Db | Tx = this.#db): Promise<void> {
+    const { rowCount } = await tx.query(
+      "select from members where group_id = $1 and user_id = $2",
+      [groupId, userId],
+    );
+    if (!rowCount) throw notFound("group");
   }
 
   async #summaries(
@@ -133,42 +151,33 @@ export class Store {
     });
   }
 
+  /** One round trip: under load the number of trips costs more than the work inside them. */
   async getGroup(userId: string, groupId: string): Promise<Schemas["GroupDetail"]> {
-    const summary = await this.#summary(userId, groupId);
-    const [group, members, sums] = await Promise.all([
-      this.#db.query<{ inviteToken: string }>(
-        'select invite_token as "inviteToken" from groups where id = $1',
-        [groupId],
-      ),
-      this.#db.query<Schemas["User"]>(
-        `select m.id, u.name from members m join users u on u.id = m.user_id
-         where m.group_id = $1 order by m.joined_at, m.id`,
-        [groupId],
-      ),
-      this.#db.query<Posting & { currency: Currency }>(
-        `select currency, member_id as "memberId", sum(amount)::bigint as amount from postings
-         where group_id = $1 group by currency, member_id order by currency, member_id`,
-        [groupId],
-      ),
-    ]);
-    const byCurrency = Map.groupBy(sums.rows, (row) => row.currency);
-    const currencies = [...byCurrency].map(([currency, rows]) => {
-      const open = balances(rows.map(({ memberId, amount }) => ({ memberId, amount })));
+    type Row = Omit<Schemas["GroupDetail"], "currencies"> & {
+      sums: (Posting & { currency: Currency })[];
+    };
+    const { rows } = await this.#db.query<Row>(
+      `select g.id, g.name, g.currency, g.invite_token as "inviteToken", me.id as "myMemberId",
+         (select json_agg(json_build_object('id', m.id, 'name', u.name) order by m.joined_at, m.id)
+          from members m join users u on u.id = m.user_id where m.group_id = g.id) as members,
+         (select coalesce(json_agg(s order by s.currency, s."memberId"), '[]') from (
+            select currency, member_id as "memberId", sum(amount)::bigint as amount
+            from postings where group_id = g.id group by currency, member_id) s) as sums
+       from groups g join members me on me.group_id = g.id and me.user_id = $2
+       where g.id = $1`,
+      [groupId, userId],
+    );
+    if (!rows[0]) throw notFound("group");
+    const { sums, ...group } = rows[0];
+    const currencies = [...Map.groupBy(sums, (row) => row.currency)].map(([currency, own]) => {
+      const open = balances(own.map(({ memberId, amount }) => ({ memberId, amount })));
       return { currency, balances: open, transfers: simplify(open) };
     });
-    return {
-      id: summary.id,
-      name: summary.name,
-      currency: summary.currency,
-      myMemberId: summary.myMemberId,
-      inviteToken: group.rows[0]?.inviteToken ?? "",
-      members: members.rows,
-      currencies,
-    };
+    return { ...group, currencies };
   }
 
   async listEntries(userId: string, groupId: string, before: number | null, limit: number) {
-    await this.#summary(userId, groupId);
+    await this.#assertMember(userId, groupId);
     const { rows } = await this.#db.query<EntryRow>(
       `${ENTRY} where e.group_id = $1 and ($2::bigint is null or e.seq < $2)
        order by e.seq desc limit $3`,
@@ -243,7 +252,7 @@ export class Store {
   ): Promise<Schemas["Entry"]> {
     const requestHash = hash(JSON.stringify([groupId, request]));
     return transaction(this.#db, async (tx) => {
-      await this.#summary(userId, groupId, tx);
+      await this.#assertMember(userId, groupId, tx);
       const claimed = await tx.query(
         `insert into idempotency_keys (user_id, key, request_hash) values ($1, $2, $3)
          on conflict do nothing`,
@@ -318,7 +327,7 @@ export class Store {
 
   reverseEntry(userId: string, groupId: string, entryId: string) {
     return transaction(this.#db, async (tx) => {
-      await this.#summary(userId, groupId, tx);
+      await this.#assertMember(userId, groupId, tx);
       await tx.query("select from entries where id = $1 for update", [entryId]);
       const original = await this.#entry(tx, groupId, entryId);
       if (original.kind === "reversal" || original.reversed) {
@@ -339,7 +348,7 @@ export class Store {
 
   /** Counts a paid third-party call before it is made, for group members only. */
   async claimReceiptScan(userId: string, groupId: string, perDay: number): Promise<void> {
-    await this.#summary(userId, groupId);
+    await this.#assertMember(userId, groupId);
     const { rows } = await this.#db.query<{ scans: number }>(
       `insert into receipt_scans (user_id) values ($1)
        on conflict (user_id, day) do update set scans = receipt_scans.scans + 1 returning scans`,
@@ -402,7 +411,7 @@ export class Store {
   }
 
   async createTelegramLink(userId: string, groupId: string): Promise<string> {
-    await this.#summary(userId, groupId);
+    await this.#assertMember(userId, groupId);
     const secret = token(16);
     await this.#db.query(
       "insert into telegram_links (token_hash, user_id, group_id) values ($1, $2, $3)",
