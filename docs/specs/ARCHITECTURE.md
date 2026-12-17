@@ -8,6 +8,7 @@ flowchart LR
   I --> W[Web: static files]
   I --> A[API: Fastify]
   A --> B[PgBouncer] --> D[(PostgreSQL)]
+  A --> V[(Valkey: limits, bot queue)]
   A --> G[Gemini]
   A --> T
   A -. traces, metrics, logs .-> O[OpenTelemetry Collector] --> L[Grafana, Loki, Tempo, Prometheus]
@@ -38,6 +39,7 @@ flowchart LR
 | Gemini is slow or down        | "Введите расход вручную" after a bounded wait. After repeated failures the API stops calling it for a while |
 | Telegram repeats an update    | Nothing, the update id is already recorded                                                                  |
 | An API pod dies               | Nothing, another pod answers                                                                                |
+| Valkey is down                | Nothing on the site: limits stay only at Traefik. Bot messages wait until Telegram repeats them             |
 | The database is gone          | Readiness fails, traffic stops, an alert fires                                                              |
 
 Decisions with their price: [docs/adr](../adr). How it is deployed: [infra](../../infra/README.md).

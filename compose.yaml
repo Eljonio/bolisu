@@ -4,6 +4,7 @@ x-api: &api
   image: bolisu-api:local
   environment:
     DATABASE_URL: postgres://bolisu:local-only@db:5432/bolisu
+    REDIS_URL: redis://valkey:6379
     PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8088}
 services:
   db:
@@ -11,6 +12,9 @@ services:
     environment: { POSTGRES_USER: bolisu, POSTGRES_PASSWORD: local-only, POSTGRES_DB: bolisu }
     volumes: ["db:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD", "pg_isready", "-U", "bolisu"], interval: 2s, retries: 20 }
+  valkey:
+    image: valkey/valkey:9.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    command: ["valkey-server", "--save", ""]
   migrate:
     <<: *api
     command: ["node", "apps/api/src/migrate.ts"]

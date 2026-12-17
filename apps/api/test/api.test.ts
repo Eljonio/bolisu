@@ -33,6 +33,7 @@ const config = {
   gemini: null,
   telegram: null,
   google: null,
+  redisUrl: null,
 };
 const GOOGLE = { clientId: "bolisu", clientSecret: "x", authUrl: "https://google.test/auth" };
 
