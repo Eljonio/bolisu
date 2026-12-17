@@ -35,7 +35,7 @@ export function loadConfig(): Config {
     gemini: geminiKey
       ? {
           apiKey: geminiKey,
-          model: process.env.GEMINI_MODEL ?? "gemini-4-hydrogen",
+          model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
           url: process.env.GEMINI_URL ?? "https://generativelanguage.googleapis.com",
         }
       : null,

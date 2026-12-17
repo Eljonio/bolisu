@@ -10,7 +10,7 @@ import { judge, type Result, verdict } from "./score.ts";
 
 const apiKey = process.env.GEMINI_API_KEY;
 if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
-const model = process.env.GEMINI_MODEL ?? "gemini-4-hydrogen";
+const model = process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite";
 const read = geminiReader({ apiKey, model, url: "https://generativelanguage.googleapis.com" });
 
 const results: Result[] = [];

@@ -28,7 +28,7 @@ export function gemini(): Gemini | null {
   if (!apiKey) return null;
   return geminiClient({
     apiKey,
-    model: process.env.GEMINI_MODEL ?? "gemini-4-hydrogen",
+    model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
     url: "https://generativelanguage.googleapis.com",
   });
 }

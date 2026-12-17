@@ -1,5 +1,6 @@
 import type { Budget, Node, Outcome, Run } from "./graph.ts";
 import type { Agent, Shell } from "./tools.ts";
+import { bareEnv } from "./tools.ts";
 
 type Context = { repo: string; worktrees: string; agent: Agent; shell: Shell };
 
@@ -151,7 +152,11 @@ export function buildNodes({ repo, worktrees, agent, shell }: Context): Record<s
   const qa: Node = async (run) => {
     const report: string[] = [];
     for (const [name, command, args] of CHECKS) {
-      const result = await shell(command, args, { cwd: where(run), timeoutMs: 600_000 });
+      const result = await shell(command, args, {
+        cwd: where(run),
+        timeoutMs: 600_000,
+        env: bareEnv(),
+      });
       report.push(`${result.ok ? "passed" : "FAILED"}: ${name}`);
       if (!result.ok) {
         const notes = { ...run.notes, qa: `${name}\n${tail(result.output)}` };

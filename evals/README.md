@@ -14,6 +14,8 @@ Run it before changing the prompt or the model in `apps/api/src/receipts.ts`.
 
 ## Status
 
-**The model has not been measured.** The key is pending, so there is no accuracy number anywhere in this repository. CI tests the scoring and that every case has its picture, and never calls the model.
+Measured on 2026-12-18 with `gemini-3.5-flash-lite`: **12 of 12 correct, 0 wrong, p95 5.2 s, PASSED**. [Raw output](results/2026-12-18.md).
+
+`gemini-4-hydrogen` was tried first and answered in 21 s or with "high demand" 503, above the 8 s limit, so the default moved to `gemini-3.5-flash-lite`. CI tests the scoring and that every case has its picture, and never calls the model.
 
 The receipts are drawn by `evals/draw.ts`, not photographed. Crumpled paper, shadows and real shop layouts are not covered until people agree to share theirs.
