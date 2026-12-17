@@ -12,6 +12,8 @@ import type { Store } from "./store.ts";
 import type { TelegramBot, Update } from "./telegram.ts";
 
 const SPEC = new URL("../../../docs/specs/openapi.yaml", import.meta.url);
+type RouteError = Error & { statusCode?: number; validation?: unknown; errors?: RouteError[] };
+
 const SESSION_COOKIE = "bolisu_session";
 const VISITOR_COOKIE = "bolisu_visitor";
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
@@ -68,21 +70,20 @@ export async function buildApp(
     }
   });
 
-  app.setErrorHandler(
-    (error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
-      if (error instanceof ApiError) {
-        return reply.code(error.status).send({ code: error.code, message: error.message });
-      }
-      if (error.validation) {
-        return reply.code(400).send({ code: "invalid_request", message: error.message });
-      }
-      const status = error.statusCode ?? 500;
-      if (status < 500)
-        return reply.code(status).send({ code: "rejected", message: error.message });
-      request.log.error({ err: error }, "request failed");
-      return reply.code(500).send({ code: "internal", message: "something went wrong" });
-    },
-  );
+  app.setErrorHandler((raised: RouteError, request, reply) => {
+    // The router reports any failure of the session check as 401. The first cause is the true one.
+    const error: RouteError = raised.errors?.[0] ?? raised;
+    if (error instanceof ApiError) {
+      return reply.code(error.status).send({ code: error.code, message: error.message });
+    }
+    if (error.validation) {
+      return reply.code(400).send({ code: "invalid_request", message: error.message });
+    }
+    const status = error.statusCode ?? 500;
+    if (status < 500) return reply.code(status).send({ code: "rejected", message: error.message });
+    request.log.error({ err: error }, "request failed");
+    return reply.code(500).send({ code: "internal", message: "something went wrong" });
+  });
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ code: "not_found", message: "no such route" }),
   );

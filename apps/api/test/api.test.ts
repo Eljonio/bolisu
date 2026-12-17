@@ -385,6 +385,25 @@ test("the webhook refuses a wrong secret and strangers", async () => {
   assert.match(String(sent.at(-1)?.body.text), /Подключить Telegram/);
 });
 
+test("a database failure is a server fault, not a lost session", async () => {
+  const broken = connect("postgres://nobody@127.0.0.1:1/none", 1);
+  const isolated = await buildApp(
+    config,
+    new Store(broken, 1),
+    async () => Promise.reject(new Error("unused")),
+    new TelegramBot(new Store(broken, 1), async <T>() => ({}) as T, WEBHOOK_SECRET),
+  );
+  const answer = await isolated.inject({
+    url: "/v1/groups",
+    cookies: { bolisu_session: "a".repeat(43) },
+  });
+  assert.deepEqual([answer.statusCode, answer.json().code], [500, "internal"]);
+  const stranger = await isolated.inject({ url: "/v1/groups" });
+  assert.deepEqual([stranger.statusCode, stranger.json().code], [401, "signed_out"]);
+  await isolated.close();
+  await broken.end();
+});
+
 test("the funnel counts people from the first visit to the return after a week", async () => {
   const visitor = async (source: string) => {
     const visitorId = randomUUID();
