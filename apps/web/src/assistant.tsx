@@ -1,18 +1,130 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { client, type Schemas, unwrap, useFeatures } from "./api.ts";
 import { type Currency, formatMoney } from "./money.ts";
 import { type ExpenseDraft, nameOf } from "./people.ts";
 import { type ReceiptDraft, readReceipt } from "./receipt.tsx";
-import { Failure } from "./ui.tsx";
 
 type Group = Schemas["GroupDetail"];
-type Line =
-  | { id: string; from: "me"; text: string; receipt: ReceiptDraft | null }
-  | { id: string; from: "bot"; text: string; draft?: ExpenseDraft; added?: boolean };
+type Reply = { kind: string; text: string; draft?: ExpenseDraft };
 
-const HELLO =
-  "Напишите, на что потратили, например «такси 2000» или «продукты 12 500, я и Даня». Можно приложить фото чека.";
+export type Line =
+  | { id: string; from: "me"; text: string; receipt: ReceiptDraft | null }
+  | { id: string; from: "wait"; replyTo: string; text: string }
+  | {
+      id: string;
+      from: "bot";
+      replyTo: string;
+      text: string;
+      draft?: ExpenseDraft;
+      failed?: boolean;
+      saving?: boolean;
+      error?: string;
+    };
+export type BotLine = Extract<Line, { from: "bot" }>;
+
+/**
+ * The chat lives in the feed: a message or a receipt photo goes in, a draft or one question comes
+ * back. Nothing is saved until the person presses "Добавить". The chat stays in this tab only.
+ */
+export function useAssistant(groupId: string, onSaved: (draft: ExpenseDraft) => void) {
+  const features = useFeatures();
+  const cache = useQueryClient();
+  const [lines, setLines] = useState<Line[]>([]);
+  const replace = (id: string, line: Line) =>
+    setLines((all) => all.map((l) => (l.id === id ? line : l)));
+  const dismiss = (botId: string) =>
+    setLines((all) => {
+      const bot = all.find((l) => l.id === botId);
+      const pair = bot && "replyTo" in bot ? [botId, bot.replyTo] : [botId];
+      return all.filter((l) => !pair.includes(l.id));
+    });
+
+  const askServer = (message: string, receipt: ReceiptDraft | null) =>
+    unwrap<Reply>(
+      client.POST("/v1/groups/{groupId}/assistant", {
+        params: { path: { groupId } },
+        body: { message, ...(receipt ? { receipt } : {}) },
+      }),
+    );
+
+  /** Shows the person's message and a "reading" bubble at once, then puts the answer in its place. */
+  async function converse(
+    mine: Extract<Line, { from: "me" }>,
+    waiting: string,
+    work: (update: (line: Line) => void) => Promise<Reply>,
+  ) {
+    const wait: Line = { id: crypto.randomUUID(), from: "wait", replyTo: mine.id, text: waiting };
+    setLines((all) => [...all, mine, wait]);
+    try {
+      const reply = await work((line) => replace(mine.id, line));
+      replace(wait.id, {
+        id: wait.id,
+        from: "bot",
+        replyTo: mine.id,
+        text: reply.text,
+        ...(reply.draft ? { draft: { ...reply.draft, fromLine: wait.id } } : {}),
+      });
+    } catch (error) {
+      replace(wait.id, {
+        id: wait.id,
+        from: "bot",
+        replyTo: mine.id,
+        text: (error as Error).message,
+        failed: true,
+      });
+    }
+  }
+
+  const ask = (message: string) =>
+    converse(
+      { id: crypto.randomUUID(), from: "me", text: message, receipt: null },
+      "Читаю сообщение",
+      () => askServer(message, null),
+    );
+
+  const photo = (file: File, message: string) => {
+    const mine: Extract<Line, { from: "me" }> = {
+      id: crypto.randomUUID(),
+      from: "me",
+      text: message,
+      receipt: null,
+    };
+    return converse(mine, "Читаю чек", async (update) => {
+      const receipt = await readReceipt(groupId, file);
+      update({ ...mine, receipt });
+      return askServer(message, receipt);
+    });
+  };
+
+  async function save(line: BotLine) {
+    const draft = line.draft;
+    if (!draft) return;
+    replace(line.id, { ...line, saving: true, error: "" });
+    try {
+      // The line id is the idempotency key, so a second tap does not add the expense twice.
+      await unwrap(
+        client.POST("/v1/groups/{groupId}/expenses", {
+          params: { path: { groupId }, header: { "idempotency-key": line.id } },
+          body: {
+            title: draft.title,
+            amount: draft.amount,
+            currency: draft.currency,
+            payerId: draft.payerId,
+            shares: draft.memberIds.map((memberId) => ({ memberId, weight: 1 })),
+          },
+        }),
+      );
+      dismiss(line.id);
+      onSaved(draft);
+      await cache.invalidateQueries({ queryKey: ["group", groupId] });
+    } catch (error) {
+      replace(line.id, { ...line, saving: false, error: (error as Error).message });
+    }
+  }
+
+  return { on: Boolean(features.data?.receipts), lines, ask, photo, save, dismiss };
+}
 
 function DraftCard({ group, draft }: { group: Group; draft: ExpenseDraft }) {
   return (
@@ -24,172 +136,84 @@ function DraftCard({ group, draft }: { group: Group; draft: ExpenseDraft }) {
       <dt>Платит</dt>
       <dd>{nameOf(group, draft.payerId)}</dd>
       <dt>Делим</dt>
-      <dd>{draft.memberIds.map((id) => nameOf(group, id)).join(", ")}</dd>
+      <dd>
+        {draft.memberIds.length === group.members.length
+          ? "на всех"
+          : draft.memberIds.map((id) => nameOf(group, id)).join(", ")}
+      </dd>
     </dl>
   );
 }
 
-/** A chat that only drafts. An expense is saved when the person presses "Добавить". */
-export function Assistant({
+export function AssistantLine({
+  line,
   group,
+  onSave,
   onEdit,
 }: {
+  line: Line;
   group: Group;
+  onSave: (line: BotLine) => void;
   onEdit: (draft: ExpenseDraft) => void;
 }) {
-  const features = useFeatures();
-  const cache = useQueryClient();
-  const [lines, setLines] = useState<Line[]>([]);
-  const [receipt, setReceipt] = useState<ReceiptDraft | null>(null);
-  const say = (line: Line) => setLines((all) => [...all, line]);
-  const money = (draft: ReceiptDraft) =>
-    formatMoney(draft.amount, (draft.currency ?? group.currency) as Currency);
-
-  const read = useMutation({
-    mutationFn: (file: File) => readReceipt(group.id, file),
-    onSuccess: setReceipt,
-  });
-  const ask = useMutation({
-    mutationFn: (body: { message: string; receipt?: ReceiptDraft }) =>
-      unwrap(
-        client.POST("/v1/groups/{groupId}/assistant", {
-          params: { path: { groupId: group.id } },
-          body,
-        }),
-      ),
-    onSuccess: (reply) =>
-      say({
-        id: crypto.randomUUID(),
-        from: "bot",
-        text: reply.text,
-        ...(reply.draft ? { draft: reply.draft } : {}),
-      }),
-  });
-  const add = useMutation({
-    // The line id is the idempotency key, so a second press does not add the expense twice.
-    mutationFn: ({ line, draft }: { line: string; draft: ExpenseDraft }) =>
-      unwrap(
-        client.POST("/v1/groups/{groupId}/expenses", {
-          params: { path: { groupId: group.id }, header: { "idempotency-key": line } },
-          body: {
-            title: draft.title,
-            amount: draft.amount,
-            currency: draft.currency,
-            payerId: draft.payerId,
-            shares: draft.memberIds.map((memberId) => ({ memberId, weight: 1 })),
-          },
-        }),
-      ),
-    onSuccess: (_entry, { line }) => {
-      setLines((all) => all.map((l) => (l.id === line ? { ...l, added: true } : l)));
-      return cache.invalidateQueries({ queryKey: ["group", group.id] });
-    },
-  });
-
-  const send = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const message = String(new FormData(form).get("message") ?? "").trim();
-    if (!message && !receipt) return;
-    say({ id: crypto.randomUUID(), from: "me", text: message, receipt });
-    ask.mutate({ message, ...(receipt ? { receipt } : {}) });
-    setReceipt(null);
-    form.reset();
-  };
-
-  if (!features.data) return null;
-  if (!features.data.receipts) {
+  if (line.from === "me") {
     return (
-      <section className="panel stack">
-        <h2>Помощник</h2>
-        <p>Помощник сейчас выключен. Добавьте расход в форме ниже.</p>
-      </section>
+      <li className="bubble me">
+        {line.text && <p>{line.text}</p>}
+        {line.receipt && (
+          <small>
+            Чек: {line.receipt.title},{" "}
+            {formatMoney(
+              line.receipt.amount,
+              (line.receipt.currency ?? group.currency) as Currency,
+            )}
+          </small>
+        )}
+        {!line.text && !line.receipt && <small>Фото чека</small>}
+      </li>
     );
   }
+  if (line.from === "wait") {
+    return (
+      <li className="bubble bot wait">
+        <span className="dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        {line.text}
+      </li>
+    );
+  }
+  const draft = line.draft;
   return (
-    <section className="panel stack chat" aria-label="Помощник">
-      <h2>Помощник</h2>
-      <ol className="lines" aria-live="polite">
-        <li className="bot">
-          <p>{HELLO}</p>
-        </li>
-        {lines.map((line) =>
-          line.from === "me" ? (
-            <li key={line.id} className="me">
-              {line.text && <p>{line.text}</p>}
-              {line.receipt && (
-                <small>
-                  Чек: {line.receipt.title}, {money(line.receipt)}
-                </small>
-              )}
-            </li>
-          ) : (
-            <li key={line.id} className="bot">
-              <p>{line.text}</p>
-              {line.draft && <DraftCard group={group} draft={line.draft} />}
-              {line.draft &&
-                (line.added ? (
-                  <p role="status">Добавлено</p>
-                ) : (
-                  <span className="actions">
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={add.isPending}
-                      onClick={() => line.draft && add.mutate({ line: line.id, draft: line.draft })}
-                    >
-                      Добавить
-                    </button>
-                    <button type="button" onClick={() => line.draft && onEdit(line.draft)}>
-                      Изменить
-                    </button>
-                  </span>
-                ))}
-            </li>
-          ),
-        )}
-        {ask.isPending && (
-          <li className="bot">
-            <p>Читаю сообщение</p>
-          </li>
-        )}
-      </ol>
-      <Failure error={ask.error ?? read.error ?? add.error} />
-      {receipt && (
-        <p className="attached">
-          Чек: {receipt.title}, {money(receipt)}
-          <button type="button" className="quiet" onClick={() => setReceipt(null)}>
-            Убрать
-          </button>
-        </p>
+    <li className={line.failed ? "bubble bot failed" : "bubble bot"}>
+      {draft ? (
+        <>
+          <DraftCard group={group} draft={draft} />
+          <p className="hint">{line.text}</p>
+          {line.error && (
+            <p className="failure" role="alert">
+              {line.error}
+            </p>
+          )}
+          <span className="actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={line.saving}
+              onClick={() => onSave(line)}
+            >
+              Добавить
+            </button>
+            <button type="button" onClick={() => onEdit(draft)}>
+              Изменить
+            </button>
+          </span>
+        </>
+      ) : (
+        <p>{line.text}</p>
       )}
-      <form className="say" onSubmit={send}>
-        <label className="upload attach">
-          <input
-            type="file"
-            accept="image/*"
-            disabled={read.isPending}
-            aria-label="Приложить фото чека"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (file) read.mutate(file);
-            }}
-          />
-          {read.isPending ? "Читаю" : "Фото"}
-        </label>
-        <input
-          name="message"
-          maxLength={500}
-          autoComplete="off"
-          placeholder="такси 2000"
-          aria-label="Сообщение помощнику"
-        />
-        <button type="submit" className="primary" disabled={ask.isPending || read.isPending}>
-          Отправить
-        </button>
-      </form>
-      <small className="hint">Сообщения и фото уходят в Google Gemini. Мы их не храним.</small>
-    </section>
+    </li>
   );
 }

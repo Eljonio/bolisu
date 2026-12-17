@@ -27,6 +27,25 @@ async function createGroup(page: Page, me: string, group: string): Promise<strin
   return page.getByRole("status").innerText();
 }
 
+/** The form lives in a sheet that slides up from the bottom. */
+async function addByForm(page: Page, title: string, amount: string): Promise<void> {
+  await page.getByRole("button", { name: "Добавить расход вручную" }).click();
+  const sheet = page.getByRole("dialog", { name: "Новый расход" });
+  await sheet.getByLabel("За что").fill(title);
+  await sheet.getByLabel("Сумма").fill(amount);
+  await sheet.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(sheet).toBeHidden();
+}
+
+/** On a phone the input stays at the bottom of the first screen, not under a long page. */
+async function inputOnFirstScreen(page: Page): Promise<void> {
+  const height = page.viewportSize()?.height ?? 0;
+  const box = await page.getByLabel("Сообщение помощнику").boundingBox();
+  expect(box).not.toBeNull();
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height);
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(height - 90);
+}
+
 test("from an invite link to zero debts", async ({ page, browser }) => {
   const invite = await createGroup(page, "Аида", "Квартира на Абая");
 
@@ -40,16 +59,17 @@ test("from an invite link to zero debts", async ({ page, browser }) => {
   await expect(bek.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
 
   await page.reload();
-  await page.getByLabel("За что").fill("Продукты");
-  await page.getByLabel("Сумма").fill("12 000,50");
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await addByForm(page, "Продукты", "12 000,50");
   await expect(page.getByText(/Вам должны 6\s000,25\s₸/)).toBeVisible();
   await shot(page, "group");
   await noSidewaysScroll(page);
+  await inputOnFirstScreen(page);
 
   await bek.reload();
   await expect(bek.getByText(/Вы должны 6\s000,25\s₸/)).toBeVisible();
   await shot(bek, "owes");
+  await bek.getByRole("button", { name: "Рассчитаться" }).click();
+  await shot(bek, "settle");
   await bek.getByRole("button", { name: "Переведено" }).click();
   await expect(bek.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
   await expect(bek.getByText("Перевод: Вы → Аида")).toBeVisible();
@@ -67,13 +87,21 @@ test("a mistaken expense can be undone", async ({ page, browser }) => {
   await other.close();
 
   await page.reload();
-  await page.getByLabel("За что").fill("Бензин");
-  await page.getByLabel("Сумма").fill("много");
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("Введите сумму числом, например 12 500");
-  await page.getByLabel("Сумма").fill("9000");
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
-  await page.getByRole("button", { name: "Отменить" }).click();
+  await page.getByRole("button", { name: "Добавить расход вручную" }).click();
+  const sheet = page.getByRole("dialog", { name: "Новый расход" });
+  await sheet.getByLabel("За что").fill("Бензин");
+  await sheet.getByLabel("Сумма").fill("много");
+  await sheet.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Введите сумму числом, например 12 500");
+  await shot(page, "form");
+  await sheet.getByLabel("Сумма").fill("9000");
+  await sheet.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await page.getByRole("button", { name: /Бензин/ }).click();
+  const entry = page.getByRole("dialog", { name: "Бензин" });
+  await shot(page, "entry");
+  await entry.getByRole("button", { name: "Отменить запись" }).click();
+  await entry.getByRole("button", { name: "Да, отменить" }).click();
   await expect(page.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
   await expect(page.getByText("Отмена: Бензин")).toBeVisible();
 });
@@ -92,45 +120,59 @@ test("the assistant drafts an expense, and only the button saves it", async ({ p
   const invite = await createGroup(page, "Аида", "Квартира на Сатпаева");
   await join(browser, invite, "Бек");
   await page.reload();
-  const chat = page.getByRole("region", { name: "Помощник" });
-  await chat.getByLabel("Сообщение помощнику").fill("такси 2000 на двоих");
-  await chat.getByRole("button", { name: "Отправить" }).click();
-  await expect(chat.getByText("Проверьте и нажмите «Добавить».")).toBeVisible();
-  await expect(chat.getByText(/2\s000\s₸/)).toBeVisible();
+  await inputOnFirstScreen(page);
+  await page.getByLabel("Сообщение помощнику").fill("такси 2000 на двоих");
+  await page.getByRole("button", { name: "Отправить" }).click();
+  await expect(page.getByText("Проверьте и нажмите «Добавить».")).toBeVisible();
+  await expect(page.getByText(/2\s000\s₸/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
   await shot(page, "assistant");
   await noSidewaysScroll(page);
-  await chat.getByRole("button", { name: "Добавить", exact: true }).click();
-  await expect(chat.getByText("Добавлено")).toBeVisible();
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Добавлено" })).toBeVisible();
   await expect(page.getByText(/Вам должны 1\s000\s₸/)).toBeVisible();
+
+  const photo = await page.screenshot({ type: "jpeg" });
+  await page
+    .getByLabel("Сфотографировать чек")
+    .setInputFiles({ name: "receipt.jpg", mimeType: "image/jpeg", buffer: photo });
+  await expect(page.getByText(/Чек: Magnum/)).toBeVisible();
+  await expect(page.getByText(/12\s450,50\s₸/).last()).toBeVisible();
+  await shot(page, "assistant-photo");
 });
 
 test("an expense is edited, then the group is renamed and deleted", async ({ page, browser }) => {
   const invite = await createGroup(page, "Аида", "Поездка в Шымкент");
   await join(browser, invite, "Дана");
   await page.reload();
-  await page.getByLabel("За что").fill("Бензин");
-  await page.getByLabel("Сумма").fill("9000");
-  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await addByForm(page, "Бензин", "9000");
   await expect(page.getByText(/Вам должны 4\s500\s₸/)).toBeVisible();
 
-  await page.getByRole("button", { name: "Изменить" }).click();
-  await expect(page.getByRole("heading", { name: "Изменить расход" })).toBeVisible();
-  await expect(page.getByLabel("Сумма")).toHaveValue("9000");
-  await page.getByLabel("Сумма").fill("12000");
-  await page.getByRole("button", { name: "Сохранить" }).click();
+  await page.getByRole("button", { name: /Бензин/ }).click();
+  await page
+    .getByRole("dialog", { name: "Бензин" })
+    .getByRole("button", { name: "Изменить" })
+    .click();
+  const form = page.getByRole("dialog", { name: "Изменить расход" });
+  await expect(form.getByLabel("Сумма")).toHaveValue("9000");
+  await form.getByLabel("Сумма").fill("12000");
+  await form.getByRole("button", { name: "Сохранить" }).click();
+  await expect(form).toBeHidden();
   await expect(page.getByText(/Вам должны 6\s000\s₸/)).toBeVisible();
   await expect(page.getByText(/^Старая версия/)).toBeVisible();
   await expect(page.getByText(/^изменено/)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Добавить расход" })).toBeVisible();
   await shot(page, "edited");
 
-  await page.getByLabel("Название группы").fill("Шымкент, май");
-  await page.getByRole("button", { name: "Переименовать" }).click();
-  await expect(page.getByRole("heading", { name: "Шымкент, май", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Настройки группы" }).click();
+  const options = page.getByRole("dialog", { name: "Группа" });
+  await shot(page, "options");
+  await options.getByLabel("Название группы").fill("Шымкент, май");
+  await options.getByRole("button", { name: "Переименовать" }).click();
+  await expect(options.getByRole("button", { name: "Сохранено" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Шымкент, май", level: 1 })).toBeAttached();
   const groupUrl = page.url();
-  await page.getByRole("button", { name: "Удалить группу" }).click();
-  await page.getByRole("button", { name: "Да, удалить для всех" }).click();
+  await options.getByRole("button", { name: "Удалить группу" }).click();
+  await options.getByRole("button", { name: "Да, удалить для всех" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText("Шымкент, май")).toBeHidden();
   await page.goto(groupUrl);
@@ -145,13 +187,14 @@ test("a wrong invite explains what to do", async ({ page }) => {
 test("a receipt photo fills the form and waits for confirmation", async ({ page }) => {
   await createGroup(page, "Аида", "Квартира");
   const photo = await page.screenshot({ type: "jpeg" });
+  await page.getByRole("button", { name: "Добавить расход вручную" }).click();
   await page
     .getByLabel("Заполнить по фото чека")
     .setInputFiles({ name: "receipt.jpg", mimeType: "image/jpeg", buffer: photo });
   await expect(page.getByText("Проверьте сумму и нажмите «Добавить».")).toBeVisible();
   await expect(page.getByLabel("За что")).toHaveValue("Magnum");
   await expect(page.getByLabel("Сумма")).toHaveValue("12450,50");
-  await expect(page.getByRole("heading", { name: "История" })).toBeHidden();
+  await expect(page.getByRole("button", { name: /Magnum/ })).toHaveCount(0);
   await shot(page, "receipt");
 });
 

@@ -12,6 +12,8 @@ export type ExpenseDraft = {
   memberIds: string[];
   /** Set when the form edits this expense instead of adding a new one. */
   entryId?: string;
+  /** Set when the draft came from the assistant, so its message leaves the feed once saved. */
+  fromLine?: string;
 };
 
 export const nameOf = (group: Group, memberId: string) =>
