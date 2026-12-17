@@ -11,6 +11,6 @@
     "lineWidth": 100
   },
   "files": {
-    "includes": ["**", "!infra/helm/*/templates", "!infra/helm/*/charts"]
+    "includes": ["**", "!infra/helm/*/templates", "!infra/helm/*/charts", "!.agents"]
   }
 }

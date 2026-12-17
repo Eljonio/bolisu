@@ -12,3 +12,7 @@ playwright-report/
 test-results/
 .runs/
 infra/helm/*/charts/
+.claude/skills/*
+!.claude/skills/ledger-review/
+!.claude/skills/contract-drift/
+!.claude/skills/incident-triage/
