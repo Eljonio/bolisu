@@ -1,0 +1,61 @@
+{{- $job := `job="prod/bolisu-api"` }}
+{{- $m := "http_server_request_duration_seconds" }}
+{{- $rules := list
+  (dict "uid" "down" "title" "API is down" "noData" "Alerting" "op" "lt" "limit" 1
+    "expr" `min(max_over_time(httpcheck_status{http_status_class="2xx"}[1m]))`
+    "text" "The readiness check has failed for a minute.")
+  (dict "uid" "errors" "title" "Too many 5xx answers" "noData" "OK" "op" "gt" "limit" .Values.slo.errorRatio
+    "expr" (printf `sum(rate(%s_count{%s,http_response_status_code=~"5.."}[1m])) / sum(rate(%s_count{%s}[1m]))` $m $job $m $job)
+    "text" "The share of 5xx answers is above the objective.")
+  (dict "uid" "slow" "title" "Slow answers" "noData" "OK" "op" "gt" "limit" .Values.slo.p95Seconds
+    "expr" (printf `histogram_quantile(0.95, sum by (le)(rate(%s_bucket{%s}[1m])))` $m $job)
+    "text" "p95 response time is above the objective.") }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: lgtm-config }
+data:
+  dashboards.yaml: |-
+    {{- .Files.Get "files/dashboards.yaml" | nindent 4 }}
+  dashboard.json: |-
+    {{- .Files.Get "files/dashboard.json" | nindent 4 }}
+  alerting.yaml: |-
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: slo
+        folder: Bolisu
+        interval: 10s
+        rules:
+          {{- range $rules }}
+          - uid: {{ .uid }}
+            title: {{ .title }}
+            condition: limit
+            for: 30s
+            noDataState: {{ .noData }}
+            execErrState: Error
+            labels: { service: bolisu-api, environment: prod }
+            annotations: { summary: {{ .text | quote }} }
+            data:
+              - refId: value
+                datasourceUid: prometheus
+                relativeTimeRange: { from: 120, to: 0 }
+                model: { refId: value, instant: true, expr: {{ .expr | quote }} }
+              - refId: limit
+                datasourceUid: __expr__
+                model:
+                  refId: limit
+                  type: threshold
+                  expression: value
+                  conditions: [{ evaluator: { type: {{ .op }}, params: [{{ .limit }}] } }]
+          {{- end }}
+    {{- if .Values.telegramSecret }}
+    contactPoints:
+      - orgId: 1
+        name: phone
+        receivers:
+          - uid: phone
+            type: telegram
+            settings: { bottoken: $TELEGRAM_TOKEN, chatid: $TELEGRAM_CHAT }
+    policies:
+      - { orgId: 1, receiver: phone, group_by: [alertname], group_wait: 5s, group_interval: 1m, repeat_interval: 1h }
+    {{- end }}

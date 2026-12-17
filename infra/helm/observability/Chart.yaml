@@ -1,0 +1,10 @@
+apiVersion: v2
+name: observability
+description: OpenTelemetry Collector with Loki, Grafana, Tempo and Prometheus
+type: application
+version: 0.1.0
+dependencies:
+  - name: opentelemetry-collector
+    alias: collector
+    version: 0.185.0
+    repository: https://open-telemetry.github.io/opentelemetry-helm-charts
