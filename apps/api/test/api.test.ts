@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import pg from "pg";
 import { buildApp } from "../src/app.ts";
 import { connect, type Db } from "../src/db.ts";
+import { funnel } from "../src/funnel.ts";
 import { migrate } from "../src/migrate.ts";
 import { Store } from "../src/store.ts";
 import { parseExpense, TelegramBot } from "../src/telegram.ts";
@@ -382,6 +383,41 @@ test("the webhook refuses a wrong secret and strangers", async () => {
   assert.equal(forged.status, 401);
   await says(999, "такси 2500");
   assert.match(String(sent.at(-1)?.body.text), /Подключить Telegram/);
+});
+
+test("the funnel counts people from the first visit to the return after a week", async () => {
+  const visitor = async (source: string) => {
+    const visitorId = randomUUID();
+    const body = { visitorId, source };
+    const { cookies } = await app.inject({ method: "POST", url: "/v1/visits", payload: body });
+    const person = new Person();
+    person.cookie = `bolisu_visitor=${cookies.find((c) => c.name === "bolisu_visitor")?.value}`;
+    return person;
+  };
+  const [author, guest] = [await visitor("funnel-test"), await visitor("funnel-test")];
+  await visitor("funnel-test");
+  await author.call("POST", "/v1/session", { name: "Aida" });
+  await guest.call("POST", "/v1/session", { name: "Bek" });
+  const created = await author.call<Schemas["GroupSummary"]>("POST", "/v1/groups", {
+    name: "Flat",
+    currency: "KZT",
+  });
+  const { inviteToken, myMemberId } = await author.group(created.body.id);
+  await guest.call("POST", `/v1/invites/${inviteToken}`);
+  const guestId = (await guest.group(created.body.id)).myMemberId;
+  await author.write(
+    `/v1/groups/${created.body.id}/expenses`,
+    expense(myMemberId, [myMemberId, guestId], 900),
+  );
+  const row = async () => (await funnel(db)).find(({ source }) => source === "funnel-test");
+  const counts = { source: "funnel-test", visited: 3, signed: 2, grouped: 2, spent: 2 };
+  assert.deepEqual(await row(), { ...counts, due: 0, back: 0 });
+
+  const ids = "select user_id from members where group_id = $1";
+  await db.query(`update users set created_at = now() - interval '8 days' where id in (${ids})`, [
+    created.body.id,
+  ]);
+  assert.deepEqual(await row(), { ...counts, due: 2, back: 2 });
 });
 
 test("an interview is saved once and without an account", async () => {
