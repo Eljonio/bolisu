@@ -82,3 +82,16 @@ test("a wrong invite explains what to do", async ({ page }) => {
   await page.goto("/i/AAAAAAAAAAAAAAAAAAAAAA");
   await expect(page.getByRole("heading", { name: "Приглашение не найдено" })).toBeVisible();
 });
+
+test("a receipt photo fills the form and waits for confirmation", async ({ page }) => {
+  await createGroup(page, "Аида", "Квартира");
+  const photo = await page.screenshot({ type: "jpeg" });
+  await page
+    .getByLabel("Заполнить по фото чека")
+    .setInputFiles({ name: "receipt.jpg", mimeType: "image/jpeg", buffer: photo });
+  await expect(page.getByText("Проверьте сумму и нажмите «Добавить».")).toBeVisible();
+  await expect(page.getByLabel("За что")).toHaveValue("Magnum");
+  await expect(page.getByLabel("Сумма")).toHaveValue("12450,50");
+  await expect(page.getByRole("heading", { name: "История" })).toBeHidden();
+  await shot(page, "receipt");
+});

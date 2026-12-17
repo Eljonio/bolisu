@@ -34,8 +34,8 @@ spec:
             - { name: PUBLIC_URL, value: {{ .Values.publicUrl | default (printf "https://%s" .Values.host) | quote }} }
             - { name: DB_POOL_SIZE, value: {{ .Values.api.dbPoolSize | quote }} }
             - { name: RATE_LIMIT_PER_MINUTE, value: {{ .Values.api.rateLimitPerMinute | quote }} }
-          {{- with .Values.externalSecretName }}
-          envFrom: [{ secretRef: { name: {{ . }} } }]
+          {{- if .Values.externalSecret.name }}
+          envFrom: [{ secretRef: { name: {{ .Release.Name }}-keys } }]
           {{- end }}
           lifecycle: { preStop: { sleep: { seconds: 5 } } }
           startupProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 2, failureThreshold: 30 }

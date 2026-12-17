@@ -4,6 +4,7 @@ const databaseUrl =
   process.env.TEST_DATABASE_URL ?? "postgres://bolisu:change-me@127.0.0.1:55432/bolisu";
 const baseURL = "http://localhost:5173";
 const API_PORT = "3100";
+const GEMINI_PORT = "3101";
 
 export default defineConfig({
   testDir: "e2e",
@@ -17,9 +18,22 @@ export default defineConfig({
   ],
   webServer: [
     {
+      command: "node e2e/fake-gemini.ts",
+      url: `http://127.0.0.1:${GEMINI_PORT}`,
+      env: { PORT: GEMINI_PORT },
+    },
+    {
       command: "node apps/api/src/migrate.ts && node apps/api/src/server.ts",
       url: `http://127.0.0.1:${API_PORT}/readyz`,
-      env: { DATABASE_URL: databaseUrl, PUBLIC_URL: baseURL, PORT: API_PORT, LOG_LEVEL: "warn" },
+      env: {
+        DATABASE_URL: databaseUrl,
+        PUBLIC_URL: baseURL,
+        PORT: API_PORT,
+        LOG_LEVEL: "warn",
+        RATE_LIMIT_PER_MINUTE: "100000",
+        GEMINI_API_KEY: "fake",
+        GEMINI_URL: `http://127.0.0.1:${GEMINI_PORT}`,
+      },
     },
     {
       command: "npm run build -w @bolisu/web && npm run preview -w @bolisu/web",

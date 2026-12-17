@@ -135,6 +135,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/groups/{groupId}/receipts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Read a receipt photo into a draft. Nothing is saved until the user submits the expense. */
+    post: operations["readReceipt"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/features": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Optional features that are switched on in this environment */
+    get: operations["getFeatures"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/invites/{token}": {
     parameters: {
       query?: never;
@@ -537,6 +571,61 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Entry"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  readReceipt: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components["parameters"]["GroupId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "image/jpeg": unknown;
+      };
+    };
+    responses: {
+      /** @description Draft for the expense form */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            title: string;
+            amount: components["schemas"]["Amount"];
+            /** @description Null when the receipt does not show a supported currency */
+            currency: string | null;
+          };
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  getFeatures: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Feature flags */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            receipts: boolean;
+          };
         };
       };
       default: components["responses"]["Error"];

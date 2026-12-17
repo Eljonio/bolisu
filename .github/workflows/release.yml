@@ -35,6 +35,8 @@ jobs:
             --set image.registry="${{ vars.IMAGE_REGISTRY }}" --set image.tag="$GITHUB_SHA" \
             --set database.backup.destination="gs://${{ vars.BACKUP_BUCKET }}/$TARGET" \
             --set database.backup.identity="${{ vars.BACKUP_IDENTITY }}" \
+            --set externalSecret.project="${{ vars.GCP_PROJECT_ID }}" \
+            --set externalSecret.name="${{ vars.KEYS_READY == 'true' && format('bolisu-{0}', inputs.environment) || '' }}" \
             --rollback-on-failure --wait --timeout 10m
       - name: Smoke test, roll back on failure
         env:

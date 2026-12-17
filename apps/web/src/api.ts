@@ -11,6 +11,10 @@ const MESSAGES: Record<string, string> = {
   already_reversed: "Эту запись уже отменили",
   no_effect: "Этот расход ничего не меняет: человек заплатил только за себя",
   invalid_request: "Проверьте поля формы",
+  bad_photo: "Не получилось открыть это фото. Попробуйте другое",
+  receipt_unreadable: "Не видно итоговой суммы. Введите её вручную",
+  scan_limit: "На сегодня фото чеков закончились. Введите расход вручную",
+  provider_unavailable: "Распознавание сейчас не работает. Введите расход вручную",
 };
 
 export class RequestError extends Error {

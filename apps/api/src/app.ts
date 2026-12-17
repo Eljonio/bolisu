@@ -7,11 +7,13 @@ import openapiGlue from "fastify-openapi-glue";
 import { parse } from "yaml";
 import type { Config } from "./config.ts";
 import { ApiError } from "./errors.ts";
+import type { ReceiptReader } from "./receipts.ts";
 import type { Store } from "./store.ts";
 
 const SPEC = new URL("../../../docs/specs/openapi.yaml", import.meta.url);
 const SESSION_COOKIE = "bolisu_session";
 const VISITOR_COOKIE = "bolisu_visitor";
+const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 declare module "fastify" {
@@ -28,7 +30,7 @@ type Body<K extends keyof operations> = operations[K] extends {
   : never;
 type Params = { groupId: string; entryId: string; token: string };
 
-export async function buildApp(config: Config, store: Store) {
+export async function buildApp(config: Config, store: Store, readReceipt: ReceiptReader | null) {
   const app = Fastify({
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
@@ -43,6 +45,11 @@ export async function buildApp(config: Config, store: Store) {
 
   app.decorateRequest("userId", "");
   app.decorateRequest("userName", "");
+  app.addContentTypeParser(
+    "image/jpeg",
+    { parseAs: "buffer", bodyLimit: MAX_PHOTO_BYTES },
+    (_request, body, done) => done(null, body),
+  );
   await app.register(cookie);
   await app.register(rateLimit, { max: config.rateLimitPerMinute, timeWindow: "1 minute" });
 
@@ -133,6 +140,18 @@ export async function buildApp(config: Config, store: Store) {
     async reverseEntry(request: FastifyRequest, reply: FastifyReply) {
       const { groupId, entryId } = params(request);
       return reply.code(201).send(await store.reverseEntry(request.userId, groupId, entryId));
+    },
+    async readReceipt(request: FastifyRequest) {
+      if (!readReceipt) throw new ApiError(503, "feature_off", "receipt photos are switched off");
+      const photo = request.body;
+      if (!Buffer.isBuffer(photo) || photo.length < 4 || photo.readUInt16BE(0) !== 0xffd8) {
+        throw new ApiError(400, "invalid_request", "send a JPEG photo");
+      }
+      await store.claimReceiptScan(request.userId, params(request).groupId, config.receiptsPerDay);
+      return readReceipt(photo);
+    },
+    async getFeatures() {
+      return { receipts: readReceipt !== null };
     },
     async getInvite(request: FastifyRequest) {
       return store.getInvite(params(request).token);

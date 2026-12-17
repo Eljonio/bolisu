@@ -336,6 +336,19 @@ export class Store {
     });
   }
 
+  /** Counts a paid third-party call before it is made, for group members only. */
+  async claimReceiptScan(userId: string, groupId: string, perDay: number): Promise<void> {
+    await this.#summary(userId, groupId);
+    const { rows } = await this.#db.query<{ scans: number }>(
+      `insert into receipt_scans (user_id) values ($1)
+       on conflict (user_id, day) do update set scans = receipt_scans.scans + 1 returning scans`,
+      [userId],
+    );
+    if ((rows[0]?.scans ?? 0) > perDay) {
+      throw new ApiError(429, "scan_limit", "daily limit of receipt photos is used up");
+    }
+  }
+
   async getInvite(inviteToken: string) {
     const { rows } = await this.#db.query<{ groupName: string; memberCount: number }>(
       `select name as "groupName", (select count(*) from members m where m.group_id = g.id) as "memberCount"
