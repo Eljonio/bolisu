@@ -1,0 +1,22 @@
+{
+  "users": 1000,
+  "protocolUsers": 50,
+  "browsers": 2,
+  "requests": 1326,
+  "rps": 20.4,
+  "p50": 3.69,
+  "p95": 11.564,
+  "p99": 17.89,
+  "errorRate": 0,
+  "writeP95": 17.238,
+  "readP95": 9.599,
+  "lcpP95": 294.2,
+  "fcpP95": 192.8,
+  "inpP95": 16,
+  "uiErrors": 0,
+  "apiPods": 2,
+  "apiCpuMilli": 150,
+  "dbCpuMilli": 52,
+  "poolerCpuMilli": 11,
+  "dbConnections": 4
+}
