@@ -12,6 +12,18 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: bolisu
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: bolisu
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bolisu" --health-interval 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://bolisu:ci-only@127.0.0.1:5432/bolisu
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +33,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Contract and generated types match
+        run: npm run contract && git diff --exit-code packages/contract
       - run: npm run check
   secrets:
     runs-on: ubuntu-latest

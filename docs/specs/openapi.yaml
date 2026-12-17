@@ -1,0 +1,373 @@
+openapi: 3.1.0
+info:
+  title: Bolisu API
+  version: 1.0.0
+  description: Single source of truth for the server, the web client and the bot. Amounts are integers in minor units.
+servers:
+  - url: /
+security:
+  - session: []
+paths:
+  /v1/session:
+    post:
+      operationId: createSession
+      summary: Start a session with just a display name
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { $ref: "#/components/schemas/Name" }
+      responses:
+        "201":
+          {
+            description: Session started,
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteSession
+      summary: Sign out
+      responses:
+        "204": { description: Signed out }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/me:
+    get:
+      operationId: getMe
+      responses:
+        "200":
+          {
+            description: Current user,
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups:
+    get:
+      operationId: listGroups
+      responses:
+        "200":
+          description: Groups the user belongs to
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups: { type: array, items: { $ref: "#/components/schemas/GroupSummary" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, currency]
+              properties:
+                name: { $ref: "#/components/schemas/Name" }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "201":
+          {
+            description: Group created,
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/GroupSummary" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}:
+    get:
+      operationId: getGroup
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          {
+            description: "Members, balances and suggested transfers",
+            content: { application/json: { schema: { $ref: "#/components/schemas/GroupDetail" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/entries:
+    get:
+      operationId: listEntries
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - { name: before, in: query, schema: { type: integer, minimum: 1 } }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 30 },
+          }
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, nextBefore]
+                properties:
+                  entries: { type: array, items: { $ref: "#/components/schemas/Entry" } }
+                  nextBefore: { type: [integer, "null"] }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/expenses:
+    post:
+      operationId: createExpense
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, amount, currency, payerId, shares]
+              properties:
+                title: { $ref: "#/components/schemas/Name" }
+                amount: { $ref: "#/components/schemas/Amount" }
+                currency: { $ref: "#/components/schemas/Currency" }
+                payerId: { $ref: "#/components/schemas/Id" }
+                shares:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [memberId, weight]
+                    properties:
+                      memberId: { $ref: "#/components/schemas/Id" }
+                      weight: { type: integer, minimum: 1, maximum: 10000 }
+      responses:
+        "201":
+          {
+            description: Expense recorded,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/settlements:
+    post:
+      operationId: createSettlement
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fromId, toId, amount, currency]
+              properties:
+                fromId: { $ref: "#/components/schemas/Id" }
+                toId: { $ref: "#/components/schemas/Id" }
+                amount: { $ref: "#/components/schemas/Amount" }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "201":
+          {
+            description: Payment recorded,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/entries/{entryId}/reversal:
+    post:
+      operationId: reverseEntry
+      summary: Undo an entry by recording its opposite
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - { name: entryId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+      responses:
+        "201":
+          {
+            description: Reversal recorded,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/invites/{token}:
+    parameters:
+      - {
+          name: token,
+          in: path,
+          required: true,
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{22}$" },
+        }
+    get:
+      operationId: getInvite
+      security: []
+      responses:
+        "200":
+          description: What the invited person sees before joining
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groupName, memberCount]
+                properties:
+                  groupName: { type: string }
+                  memberCount: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: joinGroup
+      responses:
+        "200":
+          {
+            description: "Joined, or already a member",
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/GroupSummary" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/feedback:
+    post:
+      operationId: sendFeedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message: { type: string, minLength: 3, maxLength: 2000 }
+                score: { type: integer, minimum: 0, maximum: 10 }
+      responses:
+        "204": { description: Received }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/visits:
+    post:
+      operationId: recordVisit
+      summary: Landing page visit with its campaign, no personal data
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [visitorId]
+              properties:
+                visitorId: { $ref: "#/components/schemas/Id" }
+                source: { type: string, maxLength: 60 }
+                campaign: { type: string, maxLength: 60 }
+      responses:
+        "204": { description: Recorded }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: bolisu_session }
+  parameters:
+    GroupId:
+      { name: groupId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    IdempotencyKey:
+      name: idempotency-key
+      in: header
+      required: true
+      description: Same key and body return the first result instead of writing twice
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Something went wrong
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Id: { type: string, format: uuid }
+    Name: { type: string, minLength: 1, maxLength: 80, pattern: "\\S" }
+    Currency: { type: string, enum: [KZT, USD, EUR, RUB, TRY, KGS, UZS, GEL, AED, THB] }
+    Amount: { type: integer, minimum: 1, maximum: 100000000000 }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    User:
+      type: object
+      required: [id, name]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+    GroupSummary:
+      type: object
+      required: [id, name, currency, memberCount, myMemberId]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        currency: { $ref: "#/components/schemas/Currency" }
+        memberCount: { type: integer }
+        myMemberId: { $ref: "#/components/schemas/Id" }
+    GroupDetail:
+      type: object
+      required: [id, name, currency, inviteToken, myMemberId, members, currencies]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        currency: { $ref: "#/components/schemas/Currency" }
+        inviteToken: { type: string }
+        myMemberId: { $ref: "#/components/schemas/Id" }
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+        currencies:
+          type: array
+          items:
+            type: object
+            required: [currency, balances, transfers]
+            properties:
+              currency: { $ref: "#/components/schemas/Currency" }
+              balances:
+                type: array
+                items:
+                  type: object
+                  required: [memberId, amount]
+                  properties:
+                    memberId: { $ref: "#/components/schemas/Id" }
+                    amount:
+                      {
+                        type: integer,
+                        description: Positive is owed to the member,
+                        negative is owed by them,
+                      }
+              transfers:
+                type: array
+                items:
+                  type: object
+                  required: [from, to, amount]
+                  properties:
+                    from: { $ref: "#/components/schemas/Id" }
+                    to: { $ref: "#/components/schemas/Id" }
+                    amount: { type: integer }
+    Entry:
+      type: object
+      required:
+        [id, seq, kind, title, amount, currency, payerId, createdAt, reversesId, reversed, postings]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        seq: { type: integer }
+        kind: { type: string, enum: [expense, settlement, reversal] }
+        title: { type: string }
+        amount: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        payerId: { $ref: "#/components/schemas/Id" }
+        createdAt: { type: string, format: date-time }
+        reversesId: { type: [string, "null"], format: uuid }
+        reversed: { type: boolean }
+        postings:
+          type: array
+          items:
+            type: object
+            required: [memberId, amount]
+            properties:
+              memberId: { $ref: "#/components/schemas/Id" }
+              amount: { type: integer }

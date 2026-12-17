@@ -1,0 +1,388 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { components } from "@bolisu/contract";
+import {
+  balances,
+  expensePostings,
+  LedgerError,
+  type Posting,
+  type Share,
+  settlementPostings,
+  simplify,
+} from "@bolisu/ledger";
+import { type Db, type Tx, transaction } from "./db.ts";
+import { ApiError, notFound } from "./errors.ts";
+
+type Schemas = components["schemas"];
+type Currency = Schemas["Currency"];
+
+const hash = (value: string) => createHash("sha256").update(value).digest();
+const token = (bytes: number) => randomBytes(bytes).toString("base64url");
+
+const ENTRY = `
+  select e.id, e.seq, e.kind, e.title, e.amount, e.currency, e.payer_id as "payerId",
+    e.created_at as "createdAt", e.reverses_id as "reversesId",
+    exists (select from entries r where r.reverses_id = e.id) as reversed,
+    (select json_agg(json_build_object('memberId', p.member_id, 'amount', p.amount) order by p.member_id)
+       from postings p where p.entry_id = e.id) as postings
+  from entries e`;
+
+type EntryRow = Omit<Schemas["Entry"], "createdAt"> & { createdAt: Date };
+const toEntry = (row: EntryRow): Schemas["Entry"] => ({
+  ...row,
+  createdAt: row.createdAt.toISOString(),
+  postings: row.postings ?? [],
+});
+
+type NewEntry = {
+  kind: Schemas["Entry"]["kind"];
+  title: string;
+  amount: number;
+  currency: Currency;
+  payerId: string;
+  postings: Posting[];
+  reversesId?: string;
+};
+
+export class Store {
+  readonly #db: Db;
+  readonly #sessionDays: number;
+
+  constructor(db: Db, sessionDays: number) {
+    this.#db = db;
+    this.#sessionDays = sessionDays;
+  }
+
+  async ping(): Promise<void> {
+    await this.#db.query("select 1");
+  }
+
+  async createSession(name: string, visitorId: string | null) {
+    const secret = token(32);
+    const user = await transaction(this.#db, async (tx) => {
+      const { rows } = await tx.query<Schemas["User"]>(
+        "insert into users (name, visitor_id) values ($1, $2) returning id, name",
+        [name.trim(), visitorId],
+      );
+      const created = rows[0];
+      if (!created) throw new Error("user was not created");
+      await tx.query(
+        "insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))",
+        [hash(secret), created.id, this.#sessionDays],
+      );
+      return created;
+    });
+    return { user, secret };
+  }
+
+  async userBySession(secret: string): Promise<Schemas["User"] | null> {
+    const { rows } = await this.#db.query<Schemas["User"]>(
+      `select u.id, u.name from sessions s join users u on u.id = s.user_id
+       where s.token_hash = $1 and s.expires_at > now()`,
+      [hash(secret)],
+    );
+    return rows[0] ?? null;
+  }
+
+  async deleteSession(secret: string): Promise<void> {
+    await this.#db.query("delete from sessions where token_hash = $1", [hash(secret)]);
+  }
+
+  async markActive(userId: string): Promise<void> {
+    await this.#db.query("insert into activity (user_id) values ($1) on conflict do nothing", [
+      userId,
+    ]);
+  }
+
+  async #summaries(
+    userId: string,
+    groupId: string | null,
+    tx: Db | Tx = this.#db,
+  ): Promise<Schemas["GroupSummary"][]> {
+    const { rows } = await tx.query<Schemas["GroupSummary"]>(
+      `select g.id, g.name, g.currency, m.id as "myMemberId",
+         (select count(*) from members c where c.group_id = g.id) as "memberCount"
+       from members m join groups g on g.id = m.group_id
+       where m.user_id = $1 and ($2::uuid is null or g.id = $2)
+       order by g.created_at desc`,
+      [userId, groupId],
+    );
+    return rows;
+  }
+
+  listGroups(userId: string) {
+    return this.#summaries(userId, null);
+  }
+
+  async #summary(userId: string, groupId: string, tx?: Tx): Promise<Schemas["GroupSummary"]> {
+    const [group] = await this.#summaries(userId, groupId, tx);
+    if (!group) throw notFound("group");
+    return group;
+  }
+
+  createGroup(userId: string, name: string, currency: Currency) {
+    return transaction(this.#db, async (tx) => {
+      const { rows } = await tx.query<{ id: string }>(
+        "insert into groups (name, currency, invite_token) values ($1, $2, $3) returning id",
+        [name.trim(), currency, token(16)],
+      );
+      const id = rows[0]?.id;
+      if (!id) throw new Error("group was not created");
+      await tx.query("insert into members (group_id, user_id) values ($1, $2)", [id, userId]);
+      return this.#summary(userId, id, tx);
+    });
+  }
+
+  async getGroup(userId: string, groupId: string): Promise<Schemas["GroupDetail"]> {
+    const summary = await this.#summary(userId, groupId);
+    const [group, members, sums] = await Promise.all([
+      this.#db.query<{ inviteToken: string }>(
+        'select invite_token as "inviteToken" from groups where id = $1',
+        [groupId],
+      ),
+      this.#db.query<Schemas["User"]>(
+        `select m.id, u.name from members m join users u on u.id = m.user_id
+         where m.group_id = $1 order by m.joined_at, m.id`,
+        [groupId],
+      ),
+      this.#db.query<Posting & { currency: Currency }>(
+        `select currency, member_id as "memberId", sum(amount)::bigint as amount from postings
+         where group_id = $1 group by currency, member_id order by currency, member_id`,
+        [groupId],
+      ),
+    ]);
+    const byCurrency = Map.groupBy(sums.rows, (row) => row.currency);
+    const currencies = [...byCurrency].map(([currency, rows]) => {
+      const open = balances(rows.map(({ memberId, amount }) => ({ memberId, amount })));
+      return { currency, balances: open, transfers: simplify(open) };
+    });
+    return {
+      id: summary.id,
+      name: summary.name,
+      currency: summary.currency,
+      myMemberId: summary.myMemberId,
+      inviteToken: group.rows[0]?.inviteToken ?? "",
+      members: members.rows,
+      currencies,
+    };
+  }
+
+  async listEntries(userId: string, groupId: string, before: number | null, limit: number) {
+    await this.#summary(userId, groupId);
+    const { rows } = await this.#db.query<EntryRow>(
+      `${ENTRY} where e.group_id = $1 and ($2::bigint is null or e.seq < $2)
+       order by e.seq desc limit $3`,
+      [groupId, before, limit + 1],
+    );
+    const entries = rows.slice(0, limit).map(toEntry);
+    return { entries, nextBefore: rows.length > limit ? (entries.at(-1)?.seq ?? null) : null };
+  }
+
+  async #entry(tx: Tx, groupId: string, entryId: string): Promise<Schemas["Entry"]> {
+    const { rows } = await tx.query<EntryRow>(`${ENTRY} where e.group_id = $1 and e.id = $2`, [
+      groupId,
+      entryId,
+    ]);
+    if (!rows[0]) throw notFound("entry");
+    return toEntry(rows[0]);
+  }
+
+  async #assertMembers(tx: Tx, groupId: string, ids: string[]): Promise<void> {
+    const unique = [...new Set(ids)];
+    const { rows } = await tx.query<{ count: number }>(
+      "select count(*) from members where group_id = $1 and id = any($2::uuid[])",
+      [groupId, unique],
+    );
+    if (rows[0]?.count !== unique.length) {
+      throw new ApiError(422, "unknown_member", "everyone in the entry must belong to the group");
+    }
+  }
+
+  async #insertEntry(tx: Tx, userId: string, groupId: string, entry: NewEntry): Promise<string> {
+    if (entry.postings.length === 0) {
+      throw new ApiError(422, "no_effect", "this expense does not change any balance");
+    }
+    const { rows } = await tx.query<{ id: string }>(
+      `insert into entries (group_id, kind, title, amount, currency, payer_id, created_by, reverses_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+      [
+        groupId,
+        entry.kind,
+        entry.title.trim(),
+        entry.amount,
+        entry.currency,
+        entry.payerId,
+        userId,
+        entry.reversesId ?? null,
+      ],
+    );
+    const id = rows[0]?.id;
+    if (!id) throw new Error("entry was not created");
+    await tx.query(
+      `insert into postings (entry_id, group_id, member_id, currency, amount)
+       select $1, $2, * from unnest($3::uuid[], $4::text[], $5::bigint[])`,
+      [
+        id,
+        groupId,
+        entry.postings.map((p) => p.memberId),
+        entry.postings.map(() => entry.currency),
+        entry.postings.map((p) => p.amount),
+      ],
+    );
+    return id;
+  }
+
+  /** A second request with the same key waits for the first one, then returns its entry. */
+  #writeOnce(
+    userId: string,
+    groupId: string,
+    key: string,
+    request: unknown,
+    build: () => NewEntry,
+    memberIds: string[],
+  ): Promise<Schemas["Entry"]> {
+    const requestHash = hash(JSON.stringify([groupId, request]));
+    return transaction(this.#db, async (tx) => {
+      await this.#summary(userId, groupId, tx);
+      const claimed = await tx.query(
+        `insert into idempotency_keys (user_id, key, request_hash) values ($1, $2, $3)
+         on conflict do nothing`,
+        [userId, key, requestHash],
+      );
+      if (claimed.rowCount === 0) {
+        const { rows } = await tx.query<{ request_hash: Buffer; entry_id: string }>(
+          "select request_hash, entry_id from idempotency_keys where user_id = $1 and key = $2",
+          [userId, key],
+        );
+        if (!rows[0]?.request_hash.equals(requestHash)) {
+          throw new ApiError(409, "key_reused", "this idempotency key belongs to another request");
+        }
+        return this.#entry(tx, groupId, rows[0].entry_id);
+      }
+      await this.#assertMembers(tx, groupId, memberIds);
+      const id = await this.#insertEntry(tx, userId, groupId, build());
+      await tx.query("update idempotency_keys set entry_id = $3 where user_id = $1 and key = $2", [
+        userId,
+        key,
+        id,
+      ]);
+      return this.#entry(tx, groupId, id);
+    });
+  }
+
+  createExpense(
+    userId: string,
+    groupId: string,
+    key: string,
+    body: { title: string; amount: number; currency: Currency; payerId: string; shares: Share[] },
+  ) {
+    return this.#writeOnce(
+      userId,
+      groupId,
+      key,
+      { expense: body },
+      () => ({
+        kind: "expense",
+        title: body.title,
+        amount: body.amount,
+        currency: body.currency,
+        payerId: body.payerId,
+        postings: fromLedger(() => expensePostings(body.payerId, body.amount, body.shares)),
+      }),
+      [body.payerId, ...body.shares.map((share) => share.memberId)],
+    );
+  }
+
+  createSettlement(
+    userId: string,
+    groupId: string,
+    key: string,
+    body: { fromId: string; toId: string; amount: number; currency: Currency },
+  ) {
+    return this.#writeOnce(
+      userId,
+      groupId,
+      key,
+      { settlement: body },
+      () => ({
+        kind: "settlement",
+        title: "settlement",
+        amount: body.amount,
+        currency: body.currency,
+        payerId: body.fromId,
+        postings: fromLedger(() => settlementPostings(body.fromId, body.toId, body.amount)),
+      }),
+      [body.fromId, body.toId],
+    );
+  }
+
+  reverseEntry(userId: string, groupId: string, entryId: string) {
+    return transaction(this.#db, async (tx) => {
+      await this.#summary(userId, groupId, tx);
+      await tx.query("select from entries where id = $1 for update", [entryId]);
+      const original = await this.#entry(tx, groupId, entryId);
+      if (original.kind === "reversal" || original.reversed) {
+        throw new ApiError(409, "already_reversed", "this entry cannot be undone");
+      }
+      const id = await this.#insertEntry(tx, userId, groupId, {
+        kind: "reversal",
+        title: original.title,
+        amount: original.amount,
+        currency: original.currency,
+        payerId: original.payerId,
+        postings: original.postings.map((p) => ({ memberId: p.memberId, amount: -p.amount })),
+        reversesId: original.id,
+      });
+      return this.#entry(tx, groupId, id);
+    });
+  }
+
+  async getInvite(inviteToken: string) {
+    const { rows } = await this.#db.query<{ groupName: string; memberCount: number }>(
+      `select name as "groupName", (select count(*) from members m where m.group_id = g.id) as "memberCount"
+       from groups g where invite_token = $1`,
+      [inviteToken],
+    );
+    if (!rows[0]) throw notFound("invite");
+    return rows[0];
+  }
+
+  joinGroup(userId: string, inviteToken: string) {
+    return transaction(this.#db, async (tx) => {
+      const { rows } = await tx.query<{ id: string }>(
+        "select id from groups where invite_token = $1",
+        [inviteToken],
+      );
+      const id = rows[0]?.id;
+      if (!id) throw notFound("invite");
+      await tx.query(
+        "insert into members (group_id, user_id) values ($1, $2) on conflict (group_id, user_id) do nothing",
+        [id, userId],
+      );
+      return this.#summary(userId, id, tx);
+    });
+  }
+
+  async addFeedback(userId: string, message: string, score: number | null): Promise<void> {
+    await this.#db.query("insert into feedback (user_id, message, score) values ($1, $2, $3)", [
+      userId,
+      message,
+      score,
+    ]);
+  }
+
+  async recordVisit(visitorId: string, source: string | null, campaign: string | null) {
+    await this.#db.query(
+      "insert into visits (visitor_id, source, campaign) values ($1, $2, $3) on conflict do nothing",
+      [visitorId, source, campaign],
+    );
+  }
+}
+
+function fromLedger<T>(compute: () => T): T {
+  try {
+    return compute();
+  } catch (error) {
+    if (error instanceof LedgerError) throw new ApiError(422, "invalid_entry", error.message);
+    throw error;
+  }
+}

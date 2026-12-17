@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import type { components } from "@bolisu/contract";
+import type { FastifyInstance } from "fastify";
+import pg from "pg";
+import { buildApp } from "../src/app.ts";
+import { connect, type Db } from "../src/db.ts";
+import { migrate } from "../src/migrate.ts";
+import { Store } from "../src/store.ts";
+
+type Schemas = components["schemas"];
+
+const admin = process.env.TEST_DATABASE_URL ?? "postgres://bolisu:change-me@127.0.0.1:55432/bolisu";
+const name = `bolisu_test_${process.pid}`;
+const databaseUrl = Object.assign(new URL(admin), { pathname: `/${name}` }).href;
+const PUBLIC_URL = "https://bolisu.test";
+
+let app: FastifyInstance;
+let db: Db;
+
+async function asAdmin(sql: string): Promise<void> {
+  const client = new pg.Client({ connectionString: admin });
+  await client.connect();
+  await client.query(sql);
+  await client.end();
+}
+
+before(async () => {
+  process.env.LOG_LEVEL = "silent";
+  await asAdmin(`create database ${name}`);
+  await migrate(databaseUrl);
+  db = connect(databaseUrl, 10);
+  app = await buildApp(
+    {
+      databaseUrl,
+      publicUrl: PUBLIC_URL,
+      port: 0,
+      poolSize: 10,
+      rateLimitPerMinute: 10_000,
+      sessionDays: 1,
+    },
+    new Store(db, 1),
+  );
+});
+
+after(async () => {
+  await app?.close();
+  await db?.end();
+  await asAdmin(`drop database if exists ${name} with (force)`);
+});
+
+class Person {
+  cookie = "";
+
+  async call<T = unknown>(
+    method: "GET" | "POST" | "DELETE",
+    url: string,
+    payload?: object,
+    headers: Record<string, string> = {},
+  ): Promise<{ status: number; body: T }> {
+    const response = await app.inject({
+      method,
+      url,
+      ...(payload ? { payload } : {}),
+      headers: { origin: PUBLIC_URL, cookie: this.cookie, ...headers },
+    });
+    const session = response.cookies.find((c) => c.name === "bolisu_session");
+    if (session) this.cookie = `bolisu_session=${session.value}`;
+    return {
+      status: response.statusCode,
+      body: (response.body ? response.json() : null) as T,
+    };
+  }
+
+  write<T = unknown>(url: string, payload: object, key: string = randomUUID()) {
+    return this.call<T>("POST", url, payload, { "idempotency-key": key });
+  }
+
+  async group(id: string): Promise<Schemas["GroupDetail"]> {
+    return (await this.call<Schemas["GroupDetail"]>("GET", `/v1/groups/${id}`)).body;
+  }
+}
+
+async function signIn(displayName: string): Promise<Person> {
+  const person = new Person();
+  const { status } = await person.call("POST", "/v1/session", { name: displayName });
+  assert.equal(status, 201);
+  return person;
+}
+
+async function flat(...names: string[]) {
+  const people = await Promise.all(names.map(signIn));
+  const [owner, ...rest] = people as [Person, ...Person[]];
+  const created = await owner.call<Schemas["GroupSummary"]>("POST", "/v1/groups", {
+    name: "Flat",
+    currency: "KZT",
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  const { inviteToken } = await owner.group(id);
+  for (const person of rest) {
+    assert.equal((await person.call("POST", `/v1/invites/${inviteToken}`)).status, 200);
+  }
+  const ids = await Promise.all(people.map(async (p) => (await p.group(id)).myMemberId));
+  return { id, inviteToken, people, owner, ids, expenses: `/v1/groups/${id}/expenses` };
+}
+
+const expense = (payerId: string, members: string[], amount: number, currency = "KZT") => ({
+  title: "Groceries",
+  amount,
+  currency,
+  payerId,
+  shares: members.map((memberId) => ({ memberId, weight: 1 })),
+});
+
+test("invite, spend, settle: the group ends with no debts", async () => {
+  const { id, owner, ids, expenses, inviteToken } = await flat("Aida", "Bek", "Dana");
+  const invite = await new Person().call("GET", `/v1/invites/${inviteToken}`);
+  assert.deepEqual(invite.body, { groupName: "Flat", memberCount: 3 });
+
+  const added = await owner.write(expenses, expense(ids[0] as string, ids, 12000));
+  assert.equal(added.status, 201);
+  const [kzt] = (await owner.group(id)).currencies;
+  assert.equal(kzt?.transfers.length, 2);
+  for (const transfer of kzt?.transfers ?? []) {
+    assert.equal(transfer.amount, 4000);
+    const { status } = await owner.write(`/v1/groups/${id}/settlements`, {
+      fromId: transfer.from,
+      toId: transfer.to,
+      amount: transfer.amount,
+      currency: "KZT",
+    });
+    assert.equal(status, 201);
+  }
+  assert.deepEqual((await owner.group(id)).currencies[0]?.balances, []);
+});
+
+test("currencies are kept apart", async () => {
+  const { id, owner, ids, expenses } = await flat("Aida", "Bek");
+  const [a, b] = ids as [string, string];
+  await owner.write(expenses, expense(a, ids, 1000, "KZT"));
+  await owner.write(expenses, expense(b, ids, 1000, "USD"));
+  const { currencies } = await owner.group(id);
+  assert.deepEqual(
+    currencies.map((c) => [c.currency, c.transfers]),
+    [
+      ["KZT", [{ from: b, to: a, amount: 500 }]],
+      ["USD", [{ from: a, to: b, amount: 500 }]],
+    ],
+  );
+});
+
+test("outsiders get nothing from a group", async () => {
+  const { id, owner, ids, expenses } = await flat("Aida", "Bek");
+  const entry = await owner.write<Schemas["Entry"]>(expenses, expense(ids[0] as string, ids, 900));
+  const stranger = await signIn("Eve");
+  const attempts = await Promise.all([
+    stranger.call("GET", `/v1/groups/${id}`),
+    stranger.call("GET", `/v1/groups/${id}/entries`),
+    stranger.write(expenses, expense(ids[0] as string, ids, 900)),
+    stranger.call("POST", `/v1/groups/${id}/entries/${entry.body.id}/reversal`),
+  ]);
+  assert.deepEqual(
+    attempts.map((a) => a.status),
+    [404, 404, 404, 404],
+  );
+  assert.equal((await new Person().call("GET", `/v1/groups/${id}`)).status, 401);
+});
+
+test("members of another group cannot be put into an expense", async () => {
+  const mine = await flat("Aida", "Bek");
+  const other = await flat("Eve", "Max");
+  const result = await mine.owner.write(
+    mine.expenses,
+    expense(mine.ids[0] as string, [mine.ids[0] as string, other.ids[0] as string], 900),
+  );
+  assert.equal(result.status, 422);
+});
+
+test("twenty simultaneous retries record one expense", async () => {
+  const { id, owner, ids, expenses } = await flat("Aida", "Bek");
+  const key = randomUUID();
+  const body = expense(ids[0] as string, ids, 5000);
+  const results = await Promise.all(
+    Array.from({ length: 20 }, () => owner.write<Schemas["Entry"]>(expenses, body, key)),
+  );
+  assert.deepEqual([...new Set(results.map((r) => r.status))], [201]);
+  assert.equal(new Set(results.map((r) => r.body.id)).size, 1);
+  assert.equal((await owner.group(id)).currencies[0]?.transfers[0]?.amount, 2500);
+  const reused = await owner.write(expenses, { ...body, amount: 6000 }, key);
+  assert.equal(reused.status, 409);
+});
+
+test("an entry is undone once, even when two people press the button", async () => {
+  const { id, people, owner, ids, expenses } = await flat("Aida", "Bek");
+  const { body } = await owner.write<Schemas["Entry"]>(
+    expenses,
+    expense(ids[0] as string, ids, 700),
+  );
+  const url = `/v1/groups/${id}/entries/${body.id}/reversal`;
+  const results = await Promise.all(people.map((p) => p.call("POST", url)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+  assert.deepEqual((await owner.group(id)).currencies[0]?.balances, []);
+});
+
+test("entries are paged newest first", async () => {
+  const { id, owner, ids, expenses } = await flat("Aida", "Bek");
+  for (const amount of [100, 200, 300]) {
+    await owner.write(expenses, expense(ids[0] as string, ids, amount));
+  }
+  type Page = { entries: Schemas["Entry"][]; nextBefore: number | null };
+  const url = `/v1/groups/${id}/entries?limit=2`;
+  const first = (await owner.call<Page>("GET", url)).body;
+  const second = (await owner.call<Page>("GET", `${url}&before=${first.nextBefore}`)).body;
+  assert.deepEqual(
+    [...first.entries, ...second.entries].map((e) => e.amount),
+    [300, 200, 100],
+  );
+  assert.equal(second.nextBefore, null);
+});
+
+test("bad input and forged requests are refused", async () => {
+  const { owner, ids, expenses } = await flat("Aida", "Bek");
+  const good = expense(ids[0] as string, ids, 900);
+  assert.equal((await owner.write(expenses, { ...good, amount: 10.5 })).status, 400);
+  assert.equal((await owner.write(expenses, { ...good, amount: -1 })).status, 400);
+  assert.equal((await owner.write(expenses, { ...good, admin: true })).status, 400);
+  assert.equal((await owner.call("POST", expenses, good)).status, 400);
+  const forged = await owner.call(
+    "POST",
+    "/v1/groups",
+    { name: "x", currency: "KZT" },
+    {
+      origin: "https://evil.test",
+    },
+  );
+  assert.equal(forged.status, 403);
+});
+
+test("the database refuses an unbalanced entry", async () => {
+  const { id, ids } = await flat("Aida", "Bek");
+  const insert = db.query(
+    `with e as (
+       insert into entries (group_id, kind, title, amount, currency, payer_id, created_by)
+       select $1, 'expense', 'x', 10, 'KZT', $2, user_id from members where id = $2 returning id
+     ) insert into postings select id, $1, $2, 'KZT', 10 from e`,
+    [id, ids[0]],
+  );
+  await assert.rejects(insert, /not balanced/);
+});
+
+test("visit, feedback and sign-out", async () => {
+  const visitor = new Person();
+  const visit = await visitor.call("POST", "/v1/visits", { visitorId: randomUUID(), source: "tg" });
+  assert.equal(visit.status, 204);
+  const aida = await signIn("Aida");
+  assert.equal(
+    (await aida.call("POST", "/v1/feedback", { message: "Nice", score: 9 })).status,
+    204,
+  );
+  assert.equal((await aida.call("DELETE", "/v1/session")).status, 204);
+  assert.equal((await aida.call("GET", "/v1/me")).status, 401);
+});
