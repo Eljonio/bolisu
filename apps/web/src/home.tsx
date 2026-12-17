@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect } from "react";
 import { Link, useLocation } from "wouter";
-import { client, recordVisit, unwrap } from "./api.ts";
+import { client, RequestError, recordVisit, unwrap, useFeatures } from "./api.ts";
 import { CURRENCIES, type Currency, formatMoney, plural } from "./money.ts";
 import { Arrow, Failure, Field, Shell } from "./ui.tsx";
 
@@ -89,6 +89,24 @@ function Example() {
   );
 }
 
+/** A plain link: Google needs the whole page, not a background request. */
+function Google({ signedIn }: { signedIn: boolean }) {
+  const features = useFeatures();
+  const failed = new URLSearchParams(location.search).has("signin");
+  if (!features.data?.google) return null;
+  return (
+    <section className="stack">
+      <Failure error={failed ? new RequestError("signin_failed") : null} />
+      <p>
+        {signedIn
+          ? "Группы привязаны к этому браузеру. Войдите через Google, чтобы открыть их на другом телефоне."
+          : "Уже пользовались Bolisu на другом телефоне?"}
+      </p>
+      <a href="/v1/auth/google">Войти через Google</a>
+    </section>
+  );
+}
+
 export function Home() {
   const me = useMe();
   const signedIn = Boolean(me.data);
@@ -130,6 +148,7 @@ export function Home() {
         </section>
       )}
       {signedIn && <CreateGroup signedIn />}
+      {!me.data?.google && <Google signedIn={signedIn} />}
     </Shell>
   );
 }

@@ -7,6 +7,7 @@ export type Schemas = components["schemas"];
 export const client = createClient<paths>({ baseUrl: "/" });
 
 const MESSAGES: Record<string, string> = {
+  signin_failed: "Не получилось войти через Google. Попробуйте ещё раз",
   signed_out: "Сначала войдите",
   not_found: "Такой страницы или группы нет, либо у вас нет к ней доступа",
   already_reversed: "Эту запись уже отменили",

@@ -13,11 +13,13 @@ export type Config = {
   sessionDays: number;
   receiptsPerDay: number;
   gemini: { apiKey: string; model: string; url: string } | null;
+  google: { clientId: string; clientSecret: string; authUrl: string; tokenUrl: string } | null;
   telegram: { token: string; webhookSecret: string; url: string } | null;
 };
 
 export function loadConfig(): Config {
   const geminiKey = process.env.GEMINI_API_KEY;
+  const googleId = process.env.GOOGLE_CLIENT_ID;
   const telegramToken = process.env.TELEGRAM_BOT_TOKEN;
   return {
     databaseUrl: required("DATABASE_URL"),
@@ -32,6 +34,14 @@ export function loadConfig(): Config {
           apiKey: geminiKey,
           model: process.env.GEMINI_MODEL ?? "gemini-4-hydrogen",
           url: process.env.GEMINI_URL ?? "https://generativelanguage.googleapis.com",
+        }
+      : null,
+    google: googleId
+      ? {
+          clientId: googleId,
+          clientSecret: required("GOOGLE_CLIENT_SECRET"),
+          authUrl: process.env.GOOGLE_AUTH_URL ?? "https://accounts.google.com/o/oauth2/v2/auth",
+          tokenUrl: process.env.GOOGLE_TOKEN_URL ?? "https://oauth2.googleapis.com/token",
         }
       : null,
     telegram: telegramToken

@@ -9,6 +9,6 @@ What changed for people who use Bolisu. Newest first.
 - Several currencies in one group, never mixed or converted.
 - Send a wish or a complaint from any group page.
 - Share how you split costs on the interview page.
-- Written, not switched on yet: filling an expense from a receipt photo, adding expenses through a Telegram bot.
+- Written, not switched on yet: filling an expense from a receipt photo, adding expenses through a Telegram bot, signing in with Google to open groups on a new phone.
 
 No change here came from user feedback yet. The first three feedback cycles will be listed with the date of the message and the date of the release.

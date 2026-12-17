@@ -34,6 +34,8 @@ for (const line of spec.split("\n")) {
   const id = /operationId: (\w+)/.exec(line)?.[1];
   if (id) paths.set(id, path);
 }
+// Google sends the browser there, the page never calls it.
+paths.delete("finishGoogle");
 const problems = [
   ...[...operations].filter((id) => !handlers.has(id)).map((id) => `no handler: ${id}`),
   ...[...handlers].filter((id) => !operations.has(id)).map((id) => `not in the contract: ${id}`),

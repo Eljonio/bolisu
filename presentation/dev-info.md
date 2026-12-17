@@ -19,13 +19,13 @@ Every change after the first commit went through an issue and a pull request wit
 
 ## External services
 
-| Service        | Use                                  | When it fails                                                    |
-| -------------- | ------------------------------------ | ---------------------------------------------------------------- |
-| Gemini         | Reads the total from a receipt photo | Bounded wait, retries, then a pause. The person types the amount |
-| Telegram       | Adds expenses from a chat            | Signed webhook, a repeated update is ignored                     |
-| Google sign-in | **Not built**                        |                                                                  |
+| Service        | Use                                  | When it fails                                                          |
+| -------------- | ------------------------------------ | ---------------------------------------------------------------------- |
+| Gemini         | Reads the total from a receipt photo | Bounded wait, retries, then a pause. The person types the amount       |
+| Telegram       | Adds expenses from a chat            | Signed webhook, a repeated update is ignored                           |
+| Google sign-in | Brings a person back on a new phone  | Two attempts, then the home page says so. Entering by name still works |
 
-Both are tested against local fakes. **Neither has been called live**, the keys are pending.
+All three are tested against local fakes. **None has been called live**, the keys are pending.
 
 ## Agents
 

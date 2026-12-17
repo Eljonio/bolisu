@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { components } from "@bolisu/contract";
 import type { FastifyInstance } from "fastify";
@@ -7,6 +10,7 @@ import pg from "pg";
 import { buildApp } from "../src/app.ts";
 import { connect, type Db } from "../src/db.ts";
 import { funnel } from "../src/funnel.ts";
+import { GoogleSignIn } from "../src/google.ts";
 import { migrate } from "../src/migrate.ts";
 import { Store } from "../src/store.ts";
 import { parseExpense, TelegramBot } from "../src/telegram.ts";
@@ -28,10 +32,15 @@ const config = {
   receiptsPerDay: 2,
   gemini: null,
   telegram: null,
+  google: null,
 };
+const GOOGLE = { clientId: "bolisu", clientSecret: "x", authUrl: "https://google.test/auth" };
 
 let app: FastifyInstance;
 let db: Db;
+let google: Server;
+/** What the fake Google says about whoever signs in next. */
+let claims: Record<string, unknown> = {};
 const sent: { method: string; body: Record<string, unknown> }[] = [];
 const WEBHOOK_SECRET = "hook";
 
@@ -52,16 +61,25 @@ before(async () => {
     sent.push({ method, body: body as Record<string, unknown> });
     return { username: "bolisu_test_bot" } as T;
   };
+  google = createServer((_request, response) => {
+    const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ id_token: `h.${body}.s` }));
+  }).listen(0, "127.0.0.1");
+  await once(google, "listening");
+  const tokenUrl = `http://127.0.0.1:${(google.address() as AddressInfo).port}/token`;
   app = await buildApp(
     config,
     store,
     async () => ({ title: "Magnum", amount: 1245050, currency: "KZT" }),
     new TelegramBot(store, telegram, WEBHOOK_SECRET),
+    new GoogleSignIn({ ...GOOGLE, tokenUrl }, PUBLIC_URL),
   );
 });
 
 after(async () => {
   await app?.close();
+  google?.close();
   await db?.end();
   await asAdmin(`drop database if exists ${name} with (force)`);
 });
@@ -255,7 +273,13 @@ test("bad input and forged requests are refused", async () => {
 });
 
 test("a made-up forwarded address does not reset the rate limit", async () => {
-  const strict = await buildApp({ ...config, rateLimitPerMinute: 3 }, new Store(db, 1), null, null);
+  const strict = await buildApp(
+    { ...config, rateLimitPerMinute: 3 },
+    new Store(db, 1),
+    null,
+    null,
+    null,
+  );
   const visit = (spoofed: string) =>
     strict
       .inject({ url: "/v1/features", headers: { "x-forwarded-for": `${spoofed}, 203.0.113.9` } })
@@ -392,6 +416,7 @@ test("a database failure is a server fault, not a lost session", async () => {
     new Store(broken, 1),
     async () => Promise.reject(new Error("unused")),
     new TelegramBot(new Store(broken, 1), async <T>() => ({}) as T, WEBHOOK_SECRET),
+    null,
   );
   const answer = await isolated.inject({
     url: "/v1/groups",
@@ -402,6 +427,64 @@ test("a database failure is a server fault, not a lost session", async () => {
   assert.deepEqual([stranger.statusCode, stranger.json().code], [401, "signed_out"]);
   await isolated.close();
   await broken.end();
+});
+
+test("Google sign-in brings the same person back on another phone", async () => {
+  type Cookies = Record<string, string>;
+  const signIn = async (cookies: Cookies, subject: string, forge: Cookies = {}) => {
+    const start = await app.inject({ url: "/v1/auth/google", cookies });
+    const target = new URL(String(start.headers.location));
+    assert.equal(target.searchParams.get("redirect_uri"), `${PUBLIC_URL}/v1/auth/google/callback`);
+    const attempt = start.cookies.find(({ name }) => name === "bolisu_signin")?.value ?? "";
+    claims = {
+      iss: "https://accounts.google.com",
+      aud: "bolisu",
+      exp: Date.now() / 1000 + 60,
+      nonce: target.searchParams.get("nonce"),
+      sub: subject,
+      given_name: "Аида",
+      ...forge,
+    };
+    const state = forge.state ?? target.searchParams.get("state");
+    const back = await app.inject({
+      url: `/v1/auth/google/callback?code=c&state=${state}&scope=openid&authuser=0&prompt=none`,
+      cookies: { ...cookies, bolisu_signin: attempt },
+    });
+    const session = back.cookies.find(({ name }) => name === "bolisu_session")?.value;
+    return { location: back.headers.location, session };
+  };
+  const me = async (session = "") =>
+    (await app.inject({ url: "/v1/me", cookies: { bolisu_session: session } })).json();
+
+  const first = await app.inject({ method: "POST", url: "/v1/session", payload: { name: "Aida" } });
+  const phone = first.cookies.find(({ name }) => name === "bolisu_session")?.value ?? "";
+  const subject = randomUUID();
+  assert.equal((await me(phone)).google, false);
+  // The person keeps the session and the groups, only the account is attached.
+  assert.deepEqual(await signIn({ bolisu_session: phone }, subject), {
+    location: "/",
+    session: undefined,
+  });
+  assert.equal((await me(phone)).google, true);
+
+  const other = await signIn({}, subject);
+  assert.equal((await me(other.session)).id, first.json().id);
+  const stranger = await signIn({}, randomUUID());
+  assert.notEqual((await me(stranger.session)).id, first.json().id);
+
+  for (const forged of [
+    { state: "x".repeat(43) },
+    { aud: "another-app" },
+    { nonce: "old" },
+    { iss: "https://evil.test" },
+    { exp: "1" },
+  ]) {
+    assert.deepEqual(
+      await signIn({}, subject, forged),
+      { location: "/?signin=failed", session: undefined },
+      JSON.stringify(forged),
+    );
+  }
 });
 
 test("the funnel counts people from the first visit to the return after a week", async () => {

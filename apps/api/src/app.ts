@@ -7,6 +7,7 @@ import openapiGlue from "fastify-openapi-glue";
 import { parse } from "yaml";
 import type { Config } from "./config.ts";
 import { ApiError } from "./errors.ts";
+import { type Attempt, type GoogleSignIn, newAttempt } from "./google.ts";
 import type { ReceiptReader } from "./receipts.ts";
 import type { Store } from "./store.ts";
 import type { TelegramBot, Update } from "./telegram.ts";
@@ -15,6 +16,9 @@ const SPEC = new URL("../../../docs/specs/openapi.yaml", import.meta.url);
 type RouteError = Error & { statusCode?: number; validation?: unknown; errors?: RouteError[] };
 
 const SESSION_COOKIE = "bolisu_session";
+const ATTEMPT_COOKIE = "bolisu_signin";
+const ATTEMPT_PATH = "/v1/auth/google";
+const ATTEMPT_SECONDS = 600;
 const VISITOR_COOKIE = "bolisu_visitor";
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -23,6 +27,7 @@ declare module "fastify" {
   interface FastifyRequest {
     userId: string;
     userName: string;
+    userGoogle: boolean;
   }
 }
 
@@ -38,6 +43,7 @@ export async function buildApp(
   store: Store,
   readReceipt: ReceiptReader | null,
   bot: TelegramBot | null,
+  google: GoogleSignIn | null,
 ) {
   const app = Fastify({
     logger: {
@@ -54,6 +60,7 @@ export async function buildApp(
 
   app.decorateRequest("userId", "");
   app.decorateRequest("userName", "");
+  app.decorateRequest("userGoogle", false);
   app.addContentTypeParser(
     "image/jpeg",
     { parseAs: "buffer", bodyLimit: MAX_PHOTO_BYTES },
@@ -91,21 +98,56 @@ export async function buildApp(
   const params = (request: FastifyRequest) => request.params as Params;
   const key = (request: FastifyRequest) => request.headers["idempotency-key"] as string;
 
+  const visitorOf = (request: FastifyRequest) => {
+    const visitor = request.cookies[VISITOR_COOKIE];
+    return visitor && UUID.test(visitor) ? visitor : null;
+  };
+  const signIn = (reply: FastifyReply, secret: string) =>
+    reply.setCookie(SESSION_COOKIE, secret, {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+      maxAge: config.sessionDays * 86_400,
+    });
+
   const serviceHandlers = {
-    async createSession(request: FastifyRequest, reply: FastifyReply) {
-      const { name } = request.body as Body<"createSession">;
-      const visitor = request.cookies[VISITOR_COOKIE];
-      const { user, secret } = await store.createSession(
-        name,
-        visitor && UUID.test(visitor) ? visitor : null,
-      );
-      reply.setCookie(SESSION_COOKIE, secret, {
-        path: "/",
+    async startGoogle(_request: FastifyRequest, reply: FastifyReply) {
+      if (!google) throw new ApiError(503, "feature_off", "Google sign-in is switched off");
+      const attempt = newAttempt();
+      reply.setCookie(ATTEMPT_COOKIE, JSON.stringify(attempt), {
+        path: ATTEMPT_PATH,
         httpOnly: true,
         sameSite: "lax",
         secure,
-        maxAge: config.sessionDays * 86_400,
+        maxAge: ATTEMPT_SECONDS,
       });
+      return reply.redirect(google.startUrl(attempt));
+    },
+    async finishGoogle(request: FastifyRequest, reply: FastifyReply) {
+      const { code, state } = request.query as { code?: string; state?: string };
+      const saved = request.cookies[ATTEMPT_COOKIE];
+      reply.clearCookie(ATTEMPT_COOKIE, { path: ATTEMPT_PATH });
+      try {
+        const attempt: Attempt | null = saved ? JSON.parse(saved) : null;
+        // A foreign state means someone else started this sign-in.
+        if (!google || !code || !attempt || attempt.state !== state) {
+          return reply.redirect("/?signin=failed");
+        }
+        const account = await google.account(code, attempt);
+        const current = request.cookies[SESSION_COOKIE];
+        const secret = await store.signInWithGoogle(account, current ?? null, visitorOf(request));
+        if (secret) signIn(reply, secret);
+        return reply.redirect("/");
+      } catch (err) {
+        request.log.warn({ err }, "Google sign-in failed");
+        return reply.redirect("/?signin=failed");
+      }
+    },
+    async createSession(request: FastifyRequest, reply: FastifyReply) {
+      const { name } = request.body as Body<"createSession">;
+      const { user, secret } = await store.createSession(name, visitorOf(request));
+      signIn(reply, secret);
       return reply.code(201).send(user);
     },
     async deleteSession(request: FastifyRequest, reply: FastifyReply) {
@@ -113,7 +155,7 @@ export async function buildApp(
       return reply.clearCookie(SESSION_COOKIE, { path: "/" }).code(204).send();
     },
     async getMe(request: FastifyRequest) {
-      return { id: request.userId, name: request.userName };
+      return { id: request.userId, name: request.userName, google: request.userGoogle };
     },
     async listGroups(request: FastifyRequest) {
       await store.markActive(request.userId);
@@ -159,7 +201,7 @@ export async function buildApp(
       return readReceipt(photo);
     },
     async getFeatures() {
-      return { receipts: readReceipt !== null, telegram: bot !== null };
+      return { receipts: readReceipt !== null, telegram: bot !== null, google: google !== null };
     },
     async linkTelegram(request: FastifyRequest, reply: FastifyReply) {
       if (!bot) throw new ApiError(503, "feature_off", "Telegram is switched off");
@@ -202,6 +244,7 @@ export async function buildApp(
       if (!user) throw new ApiError(401, "signed_out", "sign in first");
       request.userId = user.id;
       request.userName = user.name;
+      request.userGoogle = user.google;
     },
   };
 

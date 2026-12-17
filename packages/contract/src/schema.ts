@@ -169,6 +169,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/auth/google": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Sends the browser to Google to sign in */
+    get: operations["startGoogle"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/auth/google/callback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Google returns the person here */
+    get: operations["finishGoogle"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/features": {
     parameters: {
       query?: never;
@@ -272,6 +306,12 @@ export interface components {
     User: {
       id: components["schemas"]["Id"];
       name: string;
+    };
+    Me: {
+      id: components["schemas"]["Id"];
+      name: string;
+      /** @description Whether a Google account is attached */
+      google: boolean;
     };
     GroupSummary: {
       id: components["schemas"]["Id"];
@@ -404,7 +444,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["User"];
+          "application/json": components["schemas"]["Me"];
         };
       };
       default: components["responses"]["Error"];
@@ -668,6 +708,47 @@ export interface operations {
       default: components["responses"]["Error"];
     };
   };
+  startGoogle: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Google's sign-in page */
+      302: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  finishGoogle: {
+    parameters: {
+      query?: {
+        code?: string;
+        state?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The home page, with signin=failed when it did not work */
+      302: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      default: components["responses"]["Error"];
+    };
+  };
   getFeatures: {
     parameters: {
       query?: never;
@@ -686,6 +767,7 @@ export interface operations {
           "application/json": {
             receipts: boolean;
             telegram: boolean;
+            google: boolean;
           };
         };
       };
