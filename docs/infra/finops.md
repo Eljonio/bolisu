@@ -1,18 +1,18 @@
 # Infrastructure cost
 
-Calculated on 2026-12-17. Nothing has been billed yet: the server is not running.
+Calculated on 2026-12-17. Only the domain has been paid for: the server is not running.
 
 ## What one server costs
 
-| Item                                 |          Idle | During a load test | Note                                                                             |
-| ------------------------------------ | ------------: | -----------------: | -------------------------------------------------------------------------------- |
-| Server, 4 vCPU / 8 GB                |            $0 |                 $0 | A virtual machine on hardware the team already has access to                     |
-| The same server rented in Kazakhstan |          ~$60 |               ~$60 | **Assumption**, the price used in [unit economics](../product/unit-economics.md) |
-| Cloudflare: DNS, TLS, tunnel         |            $0 |                 $0 | Free plan                                                                        |
-| Images (GHCR) and CI minutes         |            $0 |                 $0 | Free for a public repository                                                     |
-| Backups in object storage            |      under $1 |           under $1 | A few GB, 14 days kept                                                           |
-| Domain                               | price pending |                    | Not bought yet                                                                   |
-| Gemini                               |            $0 |                 $0 | No key yet. Load tests never call it                                             |
+| Item                                 |           Idle | During a load test | Note                                                                             |
+| ------------------------------------ | -------------: | -----------------: | -------------------------------------------------------------------------------- |
+| Server, 4 vCPU / 8 GB                |             $0 |                 $0 | A virtual machine on hardware the team already has access to                     |
+| The same server rented in Kazakhstan |           ~$60 |               ~$60 | **Assumption**, the price used in [unit economics](../product/unit-economics.md) |
+| Cloudflare: DNS, TLS, tunnel         |             $0 |                 $0 | Free plan                                                                        |
+| Images (GHCR) and CI minutes         |             $0 |                 $0 | Free for a public repository                                                     |
+| Backups in object storage            |       under $1 |           under $1 | A few GB, 14 days kept                                                           |
+| Domain `bolisu.kz`                   | 9,590 ₸ a year |     9,590 ₸ a year | Renewal price shown by the registrar, PS.kz                                      |
+| Gemini                               |             $0 |                 $0 | No key yet. Load tests never call it                                             |
 
 A fixed server costs the same idle and at its peak. That is the trade: no surprise bill, and no room above its limit.
 

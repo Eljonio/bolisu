@@ -15,3 +15,8 @@ variable "github_repository" {
   default     = "Eljonio/bolisu"
   description = "The only repository whose workflows may deploy"
 }
+variable "expose_operations" {
+  type        = bool
+  default     = true
+  description = "Publish the dashboards and the cluster API that CI needs. Off while the cluster is a laptop"
+}
