@@ -36,6 +36,8 @@ jobs:
       - name: Contract and generated types match
         run: npm run contract && git diff --exit-code packages/contract
       - run: npm run check
+      - name: Handlers, pages and messages match the contract
+        run: node .claude/skills/contract-drift/check.ts
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
       - uses: actions/upload-artifact@v4
