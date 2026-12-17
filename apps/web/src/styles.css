@@ -363,3 +363,88 @@ form.panel {
     grid-area: more;
   }
 }
+.actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  justify-self: end;
+  grid-column: 2;
+}
+.danger {
+  background: var(--owes);
+  border-color: var(--owes);
+  color: #fff;
+}
+.danger:hover {
+  background: #96280f;
+  color: #fff;
+}
+.warn {
+  justify-self: start;
+  color: var(--owes);
+}
+.lines {
+  display: grid;
+  gap: 0.6rem;
+  max-height: 26rem;
+  overflow-y: auto;
+}
+.lines li {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 90%;
+  padding: 0.6rem 0.85rem;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.lines .bot {
+  justify-self: start;
+  background: var(--page);
+}
+.lines .me {
+  justify-self: end;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.lines small,
+.hint {
+  color: var(--muted);
+}
+.lines .actions {
+  justify-self: start;
+  grid-column: auto;
+}
+.draft {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.75rem;
+  margin: 0;
+}
+.draft dt {
+  color: var(--muted);
+}
+.draft dd {
+  margin: 0;
+  font-weight: 600;
+}
+.say {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.5rem;
+}
+.attach {
+  padding-inline: 0.85rem;
+}
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+@media (max-width: 30rem) {
+  .say {
+    grid-template-columns: auto 1fr;
+  }
+  .say .primary {
+    grid-column: 1 / -1;
+  }
+}

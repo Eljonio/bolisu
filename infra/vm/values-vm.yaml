@@ -1,7 +1,8 @@
-# One virtual machine on MAXLINESRV: images built on it, one database instance, telemetry to the local collector.
+# One virtual machine on MAXLINESRV: images are built on it, one database instance, no telemetry yet.
 image: { registry: "", pullPolicy: IfNotPresent }
 publicUrl: https://bolisu.kz
 database:
   instances: 1
   pooler: { instances: 1 }
 ingress: { proxies: 0 }
+otlpEndpoint: ""

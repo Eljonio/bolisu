@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 
 const SHOTS = process.env.SHOTS_DIR;
 
@@ -76,6 +76,65 @@ test("a mistaken expense can be undone", async ({ page, browser }) => {
   await page.getByRole("button", { name: "Отменить" }).click();
   await expect(page.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
   await expect(page.getByText("Отмена: Бензин")).toBeVisible();
+});
+
+async function join(browser: Browser, invite: string, name: string): Promise<void> {
+  const other = await browser.newContext();
+  const page = await other.newPage();
+  await page.goto(invite);
+  await page.getByLabel("Как вас зовут").fill(name);
+  await page.getByRole("button", { name: "Войти в группу" }).click();
+  await expect(page.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
+  await other.close();
+}
+
+test("the assistant drafts an expense, and only the button saves it", async ({ page, browser }) => {
+  const invite = await createGroup(page, "Аида", "Квартира на Сатпаева");
+  await join(browser, invite, "Бек");
+  await page.reload();
+  const chat = page.getByRole("region", { name: "Помощник" });
+  await chat.getByLabel("Сообщение помощнику").fill("такси 2000 на двоих");
+  await chat.getByRole("button", { name: "Отправить" }).click();
+  await expect(chat.getByText("Проверьте и нажмите «Добавить».")).toBeVisible();
+  await expect(chat.getByText(/2\s000\s₸/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Долгов нет" })).toBeVisible();
+  await shot(page, "assistant");
+  await noSidewaysScroll(page);
+  await chat.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(chat.getByText("Добавлено")).toBeVisible();
+  await expect(page.getByText(/Вам должны 1\s000\s₸/)).toBeVisible();
+});
+
+test("an expense is edited, then the group is renamed and deleted", async ({ page, browser }) => {
+  const invite = await createGroup(page, "Аида", "Поездка в Шымкент");
+  await join(browser, invite, "Дана");
+  await page.reload();
+  await page.getByLabel("За что").fill("Бензин");
+  await page.getByLabel("Сумма").fill("9000");
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(page.getByText(/Вам должны 4\s500\s₸/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Изменить" }).click();
+  await expect(page.getByRole("heading", { name: "Изменить расход" })).toBeVisible();
+  await expect(page.getByLabel("Сумма")).toHaveValue("9000");
+  await page.getByLabel("Сумма").fill("12000");
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByText(/Вам должны 6\s000\s₸/)).toBeVisible();
+  await expect(page.getByText(/^Старая версия/)).toBeVisible();
+  await expect(page.getByText(/^изменено/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Добавить расход" })).toBeVisible();
+  await shot(page, "edited");
+
+  await page.getByLabel("Название группы").fill("Шымкент, май");
+  await page.getByRole("button", { name: "Переименовать" }).click();
+  await expect(page.getByRole("heading", { name: "Шымкент, май", level: 1 })).toBeVisible();
+  const groupUrl = page.url();
+  await page.getByRole("button", { name: "Удалить группу" }).click();
+  await page.getByRole("button", { name: "Да, удалить для всех" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText("Шымкент, май")).toBeHidden();
+  await page.goto(groupUrl);
+  await expect(page.getByRole("heading", { name: "Группа не открылась" })).toBeVisible();
 });
 
 test("a wrong invite explains what to do", async ({ page }) => {

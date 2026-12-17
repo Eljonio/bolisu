@@ -12,5 +12,9 @@ for name in api web; do
 done
 sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm upgrade --install bolisu "$src/infra/helm/bolisu" -n prod --create-namespace \
   -f "$src/infra/helm/bolisu/values-prod.yaml" -f "$src/infra/vm/values-vm.yaml" \
-  --set image.tag="$sha" --rollback-on-failure --wait --timeout 6m
-"$src/infra/docker/smoke.sh" https://bolisu.kz
+  --set image.tag="$sha" --atomic --timeout 6m
+# The same gate as CI: a release that fails the smoke test goes back to the previous one.
+"$src/infra/docker/smoke.sh" https://bolisu.kz || {
+  sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm rollback bolisu -n prod --wait
+  exit 1
+}

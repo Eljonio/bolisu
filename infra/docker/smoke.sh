@@ -14,4 +14,6 @@ call POST /v1/session -d '{"name":"Smoke"}' >/dev/null
 group=$(call POST /v1/groups -d '{"name":"Smoke test","currency":"KZT"}' | sed -E 's/^\{"id":"([^"]+)".*/\1/')
 call GET "/v1/groups/$group" | grep -q '"inviteToken"'
 curl -fsS "$url/" | grep -q '<div id="root">'
+# The smoke group is deleted, so releases do not leave test groups in production.
+call DELETE "/v1/groups/$group" >/dev/null
 echo "smoke test passed for $url"

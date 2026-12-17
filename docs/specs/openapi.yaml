@@ -93,6 +93,36 @@ paths:
             content: { application/json: { schema: { $ref: "#/components/schemas/GroupDetail" } } },
           }
         default: { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: renameGroup
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { $ref: "#/components/schemas/Name" }
+      responses:
+        "200":
+          {
+            description: Renamed,
+            content:
+              { application/json: { schema: { $ref: "#/components/schemas/GroupSummary" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteGroup
+      summary: Delete the group for every member. Its entries stay in the database and are no longer shown.
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
   /v1/groups/{groupId}/entries:
     get:
       operationId: listEntries
@@ -125,27 +155,7 @@ paths:
       requestBody:
         required: true
         content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [title, amount, currency, payerId, shares]
-              properties:
-                title: { $ref: "#/components/schemas/Name" }
-                amount: { $ref: "#/components/schemas/Amount" }
-                currency: { $ref: "#/components/schemas/Currency" }
-                payerId: { $ref: "#/components/schemas/Id" }
-                shares:
-                  type: array
-                  minItems: 1
-                  maxItems: 50
-                  items:
-                    type: object
-                    additionalProperties: false
-                    required: [memberId, weight]
-                    properties:
-                      memberId: { $ref: "#/components/schemas/Id" }
-                      weight: { type: integer, minimum: 1, maximum: 10000 }
+          application/json: { schema: { $ref: "#/components/schemas/ExpenseInput" } }
       responses:
         "201":
           {
@@ -176,6 +186,26 @@ paths:
         "201":
           {
             description: Payment recorded,
+            content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/entries/{entryId}:
+    put:
+      operationId: editExpense
+      summary: >-
+        Replace an expense. The ledger stays append-only: one transaction records the reversal of the
+        old expense and a new expense that points to it with editOf.
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - { name: entryId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/ExpenseInput" } }
+      responses:
+        "201":
+          {
+            description: The new version of the expense,
             content: { application/json: { schema: { $ref: "#/components/schemas/Entry" } } },
           }
         default: { $ref: "#/components/responses/Error" }
@@ -217,6 +247,53 @@ paths:
                   currency:
                     type: [string, "null"]
                     description: Null when the receipt does not show a supported currency
+        default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/assistant:
+    post:
+      operationId: askAssistant
+      summary: >-
+        Turn a chat message, and a receipt already read from a photo, into an expense draft or one
+        question. Nothing is saved: the person confirms the draft with createExpense.
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message: { type: string, maxLength: 500 }
+                receipt:
+                  type: object
+                  additionalProperties: false
+                  required: [title, amount, currency]
+                  properties:
+                    title: { type: string, maxLength: 80 }
+                    amount: { $ref: "#/components/schemas/Amount" }
+                    currency: { type: [string, "null"] }
+      responses:
+        "200":
+          description: A draft to confirm, or a question to answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind, text]
+                properties:
+                  kind: { type: string, enum: [draft, question] }
+                  text: { type: string }
+                  draft:
+                    type: object
+                    required: [title, amount, currency, payerId, memberIds]
+                    properties:
+                      title: { type: string }
+                      amount: { $ref: "#/components/schemas/Amount" }
+                      currency: { $ref: "#/components/schemas/Currency" }
+                      payerId: { $ref: "#/components/schemas/Id" }
+                      memberIds: { type: array, items: { $ref: "#/components/schemas/Id" } }
         default: { $ref: "#/components/responses/Error" }
   /v1/groups/{groupId}/telegram-link:
     post:
@@ -478,10 +555,43 @@ components:
                     from: { $ref: "#/components/schemas/Id" }
                     to: { $ref: "#/components/schemas/Id" }
                     amount: { type: integer }
+    ExpenseInput:
+      type: object
+      additionalProperties: false
+      required: [title, amount, currency, payerId, shares]
+      properties:
+        title: { $ref: "#/components/schemas/Name" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        payerId: { $ref: "#/components/schemas/Id" }
+        shares:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [memberId, weight]
+            properties:
+              memberId: { $ref: "#/components/schemas/Id" }
+              weight: { type: integer, minimum: 1, maximum: 10000 }
     Entry:
       type: object
       required:
-        [id, seq, kind, title, amount, currency, payerId, createdAt, reversesId, reversed, postings]
+        [
+          id,
+          seq,
+          kind,
+          title,
+          amount,
+          currency,
+          payerId,
+          createdAt,
+          reversesId,
+          editOf,
+          reversed,
+          postings,
+        ]
       properties:
         id: { $ref: "#/components/schemas/Id" }
         seq: { type: integer }
@@ -492,6 +602,10 @@ components:
         payerId: { $ref: "#/components/schemas/Id" }
         createdAt: { type: string, format: date-time }
         reversesId: { type: [string, "null"], format: uuid }
+        editOf:
+          type: [string, "null"]
+          format: uuid
+          description: The expense this one replaced, when it was made by editExpense
         reversed: { type: boolean }
         postings:
           type: array

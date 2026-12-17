@@ -7,21 +7,21 @@ flowchart LR
   P[Phone or Telegram] --> E[Cloudflare: HTTPS] --> T[Traefik]
   T --> W[React page]
   T --> A[API] --> B[PgBouncer] --> D[(PostgreSQL)]
-  A --> G[Gemini: receipt photos]
+  A --> G[Gemini: receipt photos, chat assistant]
   A -.-> O[OpenTelemetry, Grafana]
 ```
 
-## Status, 2026-12-17
+## Status, 2026-12-18
 
-| Area           | Works                                                                                                                                          | Missing                                               |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Product        | Groups, invites, expenses, undo, settlement, history, interview form                                                                           | **Interviews, users**                                 |
-| Integrations   | Gemini, Telegram and Google sign-in against local fakes                                                                                        | Live keys                                             |
-| Agents         | Orchestrator tested with a fake agent. On-call responder [tried on a real outage](docs/agents/oncall-drill.md). Phone bot written, not started | A live run, so no logs and no cost per feature        |
-| Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop                                                                                       | A run against the server                              |
-| Infrastructure | `bolisu.kz` bought at PS.kz, zone and tunnel created by OpenTofu. Helm charts, alerts, backups and drills on a local cluster                   | Delegation in the `.kz` registry, a server, TLS grade |
+| Area           | Works                                                                                                                                                                               | Missing                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Product        | Groups (create, rename, delete), invites, expenses (add, edit, undo), settlement, history, a chat assistant that drafts an expense from a message or a receipt photo                | **Interviews, users**                                               |
+| Integrations   | Gemini live: [12 of 12 receipts read right](evals/results/2026-12-18.md). Telegram bot on a live key. Google sign-in against a local fake                                           | Google keys                                                         |
+| Agents         | Orchestrator tested with a fake agent. On-call responder [tried on a real outage](docs/agents/oncall-drill.md). Phone bot written, not started                                      | A live run, so no logs and no cost per feature                      |
+| Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop                                                                                                                            | A run against the server                                            |
+| Infrastructure | `bolisu.kz` on Cloudflare, zone and tunnel created by OpenTofu. Production on a k3s virtual machine on a server in Talgar, released by [`infra/vm/release.sh`](infra/vm/release.sh) | Telemetry and alerts on that machine, the VM in OpenTofu, TLS grade |
 
-**Live: [bolisu.gf-ops.com](https://bolisu.gf-ops.com)**, interview form: [/interview](https://bolisu.gf-ops.com/interview). This is a temporary address. `bolisu.kz` was bought on 2026-12-17 and points to Cloudflare, but the `.kz` registry has not published it yet. Until there is a server, production runs on a laptop behind the tunnel, so the site answers only while that laptop is on.
+**Live: [bolisu.kz](https://bolisu.kz)**, interview form: [/interview](https://bolisu.kz/interview). Until 2026-12-18 the `.kz` registry had not published the domain, so the first address was `bolisu.gf-ops.com`, which still works.
 
 ## Quickstart
 

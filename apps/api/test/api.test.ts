@@ -8,6 +8,7 @@ import type { components } from "@bolisu/contract";
 import type { FastifyInstance } from "fastify";
 import pg from "pg";
 import { buildApp } from "../src/app.ts";
+import { assistantWith } from "../src/assistant.ts";
 import { connect, type Db } from "../src/db.ts";
 import { funnel } from "../src/funnel.ts";
 import { GoogleSignIn } from "../src/google.ts";
@@ -44,6 +45,8 @@ let google: Server;
 let claims: Record<string, unknown> = {};
 const sent: { method: string; body: Record<string, unknown> }[] = [];
 const WEBHOOK_SECRET = "hook";
+/** What the fake model answers next. */
+let modelSays = "";
 
 async function asAdmin(sql: string): Promise<void> {
   const client = new pg.Client({ connectionString: admin });
@@ -75,6 +78,7 @@ before(async () => {
     async () => ({ title: "Magnum", amount: 1245050, currency: "KZT" }),
     new TelegramBot(store, telegram, WEBHOOK_SECRET),
     new GoogleSignIn({ ...GOOGLE, tokenUrl }, PUBLIC_URL),
+    assistantWith(async () => modelSays),
   );
 });
 
@@ -89,7 +93,7 @@ class Person {
   cookie = "";
 
   async call<T = unknown>(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     url: string,
     payload?: object,
     headers: Record<string, string> = {},
@@ -551,4 +555,134 @@ test("amounts are read from plain phrases", () => {
   assert.equal(parseExpense("2 пиццы 6000"), null);
   assert.equal(parseExpense("просто текст"), null);
   assert.equal(parseExpense("12000"), null);
+});
+
+test("a group is renamed and deleted for everyone, and its ledger stays", async () => {
+  const { id, people, owner, ids, expenses, inviteToken } = await flat("Aida", "Bek");
+  const bek = people[1] as Person;
+  await owner.write(expenses, expense(ids[0] as string, ids, 1000));
+  const url = `/v1/groups/${id}`;
+
+  const renamed = await bek.call<Schemas["GroupSummary"]>("PATCH", url, { name: "  Дача " });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.name, "Дача");
+  assert.equal((await owner.group(id)).name, "Дача");
+  assert.equal((await bek.call("PATCH", url, { name: " " })).status, 400);
+  const stranger = await signIn("Eve");
+  assert.equal((await stranger.call("PATCH", url, { name: "Mine" })).status, 404);
+  assert.equal((await stranger.call("DELETE", url)).status, 404);
+
+  const poisoned = '{"name":"x","__proto__":{"admin":true}}';
+  const sent = { "content-type": "application/json" };
+  assert.equal((await bek.call("PATCH", url, poisoned as never, sent)).status, 400);
+  // A JSON content type with no body, as curl and some clients send it.
+  assert.equal((await owner.call("DELETE", url, undefined, sent)).status, 204);
+  const after = await Promise.all([
+    owner.call("GET", url),
+    bek.call("GET", url),
+    bek.call("GET", `${url}/entries`),
+    bek.write(expenses, expense(ids[0] as string, ids, 1000)),
+    bek.call("PATCH", url, { name: "Back" }),
+    bek.call("DELETE", url),
+    new Person().call("GET", `/v1/invites/${inviteToken}`),
+    (await signIn("Max")).call("POST", `/v1/invites/${inviteToken}`),
+  ]);
+  assert.deepEqual(
+    after.map((a) => a.status),
+    [404, 404, 404, 404, 404, 404, 404, 404],
+  );
+  const listed = await bek.call<{ groups: { id: string }[] }>("GET", "/v1/groups");
+  assert.equal(
+    listed.body.groups.some((g) => g.id === id),
+    false,
+  );
+  const kept = await db.query("select count(*)::int as n from entries where group_id = $1", [id]);
+  assert.equal(kept.rows[0].n, 1);
+});
+
+test("an edit reverses the old expense and records a new one that points to it", async () => {
+  const { id, people, owner, ids, expenses } = await flat("Aida", "Bek");
+  const [a, b] = ids as [string, string];
+  const old = (await owner.write<Schemas["Entry"]>(expenses, expense(a, ids, 12000))).body;
+  const url = `/v1/groups/${id}/entries/${old.id}`;
+
+  const edited = await owner.call<Schemas["Entry"]>("PUT", url, {
+    ...expense(b, ids, 9000),
+    title: "Продукты",
+  });
+  assert.equal(edited.status, 201);
+  assert.equal(edited.body.editOf, old.id);
+  assert.equal(edited.body.title, "Продукты");
+  assert.deepEqual((await owner.group(id)).currencies[0]?.transfers, [
+    { from: a, to: b, amount: 4500 },
+  ]);
+  type Page = { entries: Schemas["Entry"][] };
+  const { entries } = (await owner.call<Page>("GET", `/v1/groups/${id}/entries`)).body;
+  assert.deepEqual(
+    entries.map((e) => [e.kind, e.reversesId, e.editOf, e.reversed]),
+    [
+      ["expense", null, old.id, false],
+      ["reversal", old.id, null, false],
+      ["expense", null, null, true],
+    ],
+  );
+
+  assert.equal((await owner.call("PUT", url, expense(a, ids, 100))).status, 409);
+  const transfer = await owner.write<Schemas["Entry"]>(`/v1/groups/${id}/settlements`, {
+    fromId: a,
+    toId: b,
+    amount: 4500,
+    currency: "KZT",
+  });
+  const settlementUrl = `/v1/groups/${id}/entries/${transfer.body.id}`;
+  const notExpense = await owner.call<{ code: string }>("PUT", settlementUrl, expense(a, ids, 1));
+  assert.deepEqual([notExpense.status, notExpense.body.code], [409, "not_editable"]);
+  const newUrl = `/v1/groups/${id}/entries/${edited.body.id}`;
+  const stranger = await signIn("Eve");
+  assert.equal((await stranger.call("PUT", newUrl, expense(a, ids, 100))).status, 404);
+  const other = await flat("Max", "Nur");
+  const foreign = expense(a, [a, other.ids[0] as string], 100);
+  assert.equal((await owner.call("PUT", newUrl, foreign)).status, 422);
+
+  const both = await Promise.all(people.map((p) => p.call("PUT", newUrl, expense(a, ids, 3000))));
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  // The transfer stays: 4 500 back for the reversed version and 1 500 for the new one.
+  assert.deepEqual((await owner.group(id)).currencies[0]?.transfers, [
+    { from: b, to: a, amount: 6000 },
+  ]);
+});
+
+test("the assistant answers members with a draft that nothing saves", async () => {
+  const { id, owner, ids } = await flat("Aida", "Bek");
+  const url = `/v1/groups/${id}/assistant`;
+  modelSays = JSON.stringify({
+    total: "2500",
+    currency: "",
+    title: "Такси",
+    payer: 2,
+    sharers: [],
+    unknown: [],
+    question: "",
+  });
+  const reply = await owner.call<{ kind: string; draft: object }>("POST", url, {
+    message: "Бек заплатил за такси 2500",
+  });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.draft, {
+    title: "Такси",
+    amount: 250000,
+    currency: "KZT",
+    payerId: ids[1],
+    memberIds: ids,
+  });
+  assert.equal((await (await signIn("Eve")).call("POST", url, { message: "такси 1" })).status, 404);
+  assert.equal((await owner.call("POST", url, { message: "  " })).status, 400);
+
+  modelSays = "not json";
+  const receipt = { title: "Magnum", amount: 1245050, currency: "KZT" };
+  const photoOnly = await owner.call<{ kind: string }>("POST", url, { message: "", receipt });
+  assert.equal(photoOnly.body.kind, "draft");
+  assert.equal((await owner.call("POST", url, { message: "такси 1" })).status, 200);
+  assert.equal((await owner.call("POST", url, { message: "такси 1" })).status, 429);
+  assert.deepEqual((await owner.group(id)).currencies, []);
 });
