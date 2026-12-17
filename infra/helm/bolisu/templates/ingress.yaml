@@ -4,7 +4,14 @@
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata: { name: {{ $name }}-rate }
-spec: { rateLimit: { average: {{ .Values.ingress.average }}, burst: {{ .Values.ingress.burst }} } }
+spec:
+  rateLimit:
+    average: {{ .Values.ingress.average }}
+    burst: {{ .Values.ingress.burst }}
+    {{- with .Values.ingress.proxies }}
+    # Behind the tunnel every request comes from one address, so count by the forwarded one.
+    sourceCriterion: { ipStrategy: { depth: {{ . }} } }
+    {{- end }}
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -33,17 +40,8 @@ metadata:
   name: {{ $name }}
   annotations:
     traefik.ingress.kubernetes.io/router.middlewares: {{ $chain }}
-    {{- with .Values.ingress.clusterIssuer }}
-    cert-manager.io/cluster-issuer: {{ . }}
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
-  {{- if .Values.ingress.clusterIssuer }}
-  tls:
-    - secretName: {{ $name }}-tls
-      hosts: [{{ .Values.host }}{{ with .Values.apiHost }}, {{ . }}{{ end }}]
-  {{- end }}
   rules:
     - host: {{ .Values.host }}
       http:

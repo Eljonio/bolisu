@@ -1,31 +1,27 @@
 terraform {
   required_version = ">= 1.10"
-  backend "gcs" {
-    prefix = "bolisu"
+  # State and its lock live in the cluster, encrypted at rest by k3s.
+  backend "kubernetes" {
+    secret_suffix = "bolisu"
+    namespace     = "kube-system"
   }
   required_providers {
-    google = {
-      source  = "hashicorp/google"
-      version = "~> 8.12"
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.0"
     }
     helm = {
       source  = "hashicorp/helm"
       version = "~> 3.3"
     }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "~> 3.0"
+    }
   }
 }
 
-provider "google" {
-  project = var.project_id
-  region  = var.region
-}
-
-data "google_client_config" "current" {}
-
-provider "helm" {
-  kubernetes = {
-    host                   = "https://${google_container_cluster.main.endpoint}"
-    token                  = data.google_client_config.current.access_token
-    cluster_ca_certificate = base64decode(google_container_cluster.main.master_auth[0].cluster_ca_certificate)
-  }
-}
+# CLOUDFLARE_API_TOKEN, KUBE_CONFIG_PATH and TF_VAR_* come from the environment.
+provider "cloudflare" {}
+provider "kubernetes" {}
+provider "helm" {}

@@ -27,7 +27,8 @@ web:
 
 ingress:
   className: traefik
-  clusterIssuer: ""
+  # How many trusted proxies stand in front of Traefik. Zero means visitors reach it directly.
+  proxies: 0
   average: 50
   burst: 100
   maxBodyBytes: 3145728
@@ -40,11 +41,18 @@ database:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 512Mi }
-  backup: { destination: "", schedule: "0 0 21 * * *", retention: 14d, identity: "" }
+  # Any S3-compatible storage. The secret holds ACCESS_KEY_ID and SECRET_ACCESS_KEY.
+  backup:
+    {
+      destination: "",
+      endpoint: "",
+      secret: bolisu-backup,
+      schedule: "0 0 21 * * *",
+      retention: 14d,
+    }
 
-# Third-party keys from Google Secret Manager: one JSON object, such as {"GEMINI_API_KEY": "..."}.
-# An empty name means those features stay off.
-externalSecret: { project: "", name: "" }
+# Secret with third-party keys such as GEMINI_API_KEY. Features without a key stay off.
+keysSecret: bolisu-keys
 
 # OpenTelemetry Collector address. Empty switches telemetry off.
 otlpEndpoint: http://collector.observability:4318

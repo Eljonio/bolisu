@@ -76,12 +76,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: grafana
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    cert-manager.io/cluster-issuer: {{ $.Values.clusterIssuer }}
 spec:
   ingressClassName: traefik
-  tls: [{ secretName: grafana-tls, hosts: [{{ . }}] }]
   rules:
     - host: {{ . }}
       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: lgtm, port: { name: grafana } } } }] }
