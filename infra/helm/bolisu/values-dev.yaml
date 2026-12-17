@@ -1,3 +1,4 @@
 host: dev.bolisu.kz
 apiHost: api-dev.bolisu.kz
 ingress: { proxies: 1 }
+traceShare: 1
