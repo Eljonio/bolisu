@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.tfstate*
+.terraform/
+playwright-report/
+test-results/
+.runs/
