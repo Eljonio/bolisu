@@ -1,6 +1,6 @@
-import { bareEnv } from "./tools.ts";
 import type { Budget, Node, Outcome, Run } from "./graph.ts";
 import type { Agent, Shell } from "./tools.ts";
+import { bareEnv } from "./tools.ts";
 
 type Context = { repo: string; worktrees: string; agent: Agent; shell: Shell };
 
