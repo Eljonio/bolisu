@@ -1,8 +1,8 @@
 host: bolisu.kz
 apiHost: api.bolisu.kz
-ingress: { clusterIssuer: letsencrypt }
+ingress: { proxies: 1 }
 api:
-  replicas: { min: 2, max: 10 }
+  replicas: { min: 2, max: 6 }
 web:
   replicas: { min: 2, max: 4 }
 database:
@@ -11,5 +11,5 @@ database:
   maxConnections: 200
   pooler: { instances: 2, poolSize: 60, maxClients: 5000 }
   resources:
-    requests: { cpu: 500m, memory: 1Gi }
-    limits: { cpu: "2", memory: 2Gi }
+    requests: { cpu: 250m, memory: 768Mi }
+    limits: { cpu: "2", memory: 1536Mi }

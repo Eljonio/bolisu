@@ -5,6 +5,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  packages: write
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -12,28 +13,22 @@ env:
   TAG: ${{ github.sha }}
 jobs:
   images:
-    # Stays off until the cloud outputs are saved as repository variables.
-    if: vars.GCP_PROJECT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - id: auth
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ vars.GCP_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER }}
-          token_format: access_token
       - env:
-          TOKEN: ${{ steps.auth.outputs.access_token }}
-          REGISTRY: ${{ vars.IMAGE_REGISTRY }}
+          TOKEN: ${{ github.token }}
         run: |
-          echo "$TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://${REGISTRY%%/*}"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for name in api web; do
-            docker build -f "infra/docker/$name.Dockerfile" -t "$REGISTRY/bolisu-$name:$TAG" .
-            docker push "$REGISTRY/bolisu-$name:$TAG"
+            docker build -f "infra/docker/$name.Dockerfile" -t "ghcr.io/eljonio/bolisu-$name:$TAG" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
+            docker push "ghcr.io/eljonio/bolisu-$name:$TAG"
           done
   dev:
+    # Stays off until the server is ready and its address is saved as a repository variable.
+    if: vars.CLUSTER_URL != ''
     needs: images
     uses: ./.github/workflows/release.yml
     with: { environment: dev }

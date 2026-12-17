@@ -39,9 +39,7 @@ spec:
             - { name: OTEL_SEMCONV_STABILITY_OPT_IN, value: "http,database" }
             - { name: OTEL_RESOURCE_ATTRIBUTES, value: "service.namespace={{ $.Release.Namespace }},service.version={{ $.Values.image.tag }}" }
             {{- end }}
-          {{- if .Values.externalSecret.name }}
-          envFrom: [{ secretRef: { name: {{ .Release.Name }}-keys } }]
-          {{- end }}
+          envFrom: [{ secretRef: { name: {{ .Values.keysSecret }}, optional: true } }]
           lifecycle: { preStop: { sleep: { seconds: 5 } } }
           startupProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 2, failureThreshold: 30 }
           livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10, timeoutSeconds: 3 }
