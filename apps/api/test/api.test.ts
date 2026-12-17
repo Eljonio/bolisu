@@ -572,7 +572,11 @@ test("a group is renamed and deleted for everyone, and its ledger stays", async 
   assert.equal((await stranger.call("PATCH", url, { name: "Mine" })).status, 404);
   assert.equal((await stranger.call("DELETE", url)).status, 404);
 
-  assert.equal((await owner.call("DELETE", url)).status, 204);
+  const poisoned = '{"name":"x","__proto__":{"admin":true}}';
+  const sent = { "content-type": "application/json" };
+  assert.equal((await bek.call("PATCH", url, poisoned as never, sent)).status, 400);
+  // A JSON content type with no body, as curl and some clients send it.
+  assert.equal((await owner.call("DELETE", url, undefined, sent)).status, 204);
   const after = await Promise.all([
     owner.call("GET", url),
     bek.call("GET", url),

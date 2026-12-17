@@ -64,6 +64,12 @@ export async function buildApp(
   app.decorateRequest("userId", "");
   app.decorateRequest("userName", "");
   app.decorateRequest("userGoogle", false);
+  // Some clients send a JSON content type on every request. An empty body then means no body.
+  const json = app.getDefaultJsonParser("error", "error");
+  app.removeContentTypeParser("application/json");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (request, body, done) =>
+    body === "" ? done(null, undefined) : json(request, String(body), done),
+  );
   app.addContentTypeParser(
     "image/jpeg",
     { parseAs: "buffer", bodyLimit: MAX_PHOTO_BYTES },
