@@ -36,6 +36,15 @@ jobs:
       - name: Contract and generated types match
         run: npm run contract && git diff --exit-code packages/contract
       - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-traces
+          path: |
+            playwright-report
+            test-results
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
