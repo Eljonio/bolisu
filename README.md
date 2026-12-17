@@ -13,13 +13,13 @@ flowchart LR
 
 ## Status, 2026-12-17
 
-| Area           | Works                                                                | Missing                                        |
-| -------------- | -------------------------------------------------------------------- | ---------------------------------------------- |
-| Product        | Groups, invites, expenses, undo, settlement, history, interview form | **Public address, interviews, users**          |
-| Integrations   | Gemini, Telegram and Google sign-in against local fakes              | Live keys                                      |
-| Agents         | Orchestrator, phone bot and on-call, tested with fakes               | A live run, so no logs and no cost per feature |
-| Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop             | A run against the server                       |
-| Infrastructure | Helm charts, alerts, backups and drills on a local cluster           | Server, `.kz` domain, TLS grade                |
+| Area           | Works                                                                                                                                          | Missing                                        |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Product        | Groups, invites, expenses, undo, settlement, history, interview form                                                                           | **Public address, interviews, users**          |
+| Integrations   | Gemini, Telegram and Google sign-in against local fakes                                                                                        | Live keys                                      |
+| Agents         | Orchestrator tested with a fake agent. On-call responder [tried on a real outage](docs/agents/oncall-drill.md). Phone bot written, not started | A live run, so no logs and no cost per feature |
+| Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop                                                                                       | A run against the server                       |
+| Infrastructure | Helm charts, alerts, backups and drills on a local cluster                                                                                     | Server, `.kz` domain, TLS grade                |
 
 There are no live links yet: the domain and the server are pending.
 

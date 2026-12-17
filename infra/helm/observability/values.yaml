@@ -8,6 +8,8 @@ resources:
 adminSecret: ""
 # Secret with "token" and "chat" for phone alerts. Alerts stay inside Grafana when empty.
 telegramSecret: ""
+# The namespace whose users matter. Alerts watch only this one.
+environment: prod
 slo: { p95Seconds: 0.5, errorRatio: 0.02 }
 
 collector:
