@@ -1,4 +1,5 @@
 import { buildApp } from "./app.ts";
+import { geminiAssistant } from "./assistant.ts";
 import { loadConfig } from "./config.ts";
 import { connect } from "./db.ts";
 import { GoogleSignIn } from "./google.ts";
@@ -16,6 +17,7 @@ const app = await buildApp(
   config.gemini && geminiReader(config.gemini),
   bot,
   config.google && new GoogleSignIn(config.google, config.publicUrl),
+  config.gemini && geminiAssistant(config.gemini),
 );
 db.on("error", (err) => app.log.error({ err }, "idle database connection failed"));
 

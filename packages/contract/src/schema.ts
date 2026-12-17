@@ -64,10 +64,11 @@ export interface paths {
     get: operations["getGroup"];
     put?: never;
     post?: never;
-    delete?: never;
+    /** Delete the group for every member. Its entries stay in the database and are no longer shown. */
+    delete: operations["deleteGroup"];
     options?: never;
     head?: never;
-    patch?: never;
+    patch: operations["renameGroup"];
     trace?: never;
   };
   "/v1/groups/{groupId}/entries": {
@@ -118,6 +119,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/groups/{groupId}/entries/{entryId}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Replace an expense. The ledger stays append-only: one transaction records the reversal of the old expense and a new expense that points to it with editOf. */
+    put: operations["editExpense"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/groups/{groupId}/entries/{entryId}/reversal": {
     parameters: {
       query?: never;
@@ -146,6 +164,23 @@ export interface paths {
     put?: never;
     /** Read a receipt photo into a draft. Nothing is saved until the user submits the expense. */
     post: operations["readReceipt"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/groups/{groupId}/assistant": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Turn a chat message, and a receipt already read from a photo, into an expense draft or one question. Nothing is saved: the person confirms the draft with createExpense. */
+    post: operations["askAssistant"];
     delete?: never;
     options?: never;
     head?: never;
@@ -341,6 +376,16 @@ export interface components {
         }[];
       }[];
     };
+    ExpenseInput: {
+      title: components["schemas"]["Name"];
+      amount: components["schemas"]["Amount"];
+      currency: components["schemas"]["Currency"];
+      payerId: components["schemas"]["Id"];
+      shares: {
+        memberId: components["schemas"]["Id"];
+        weight: number;
+      }[];
+    };
     Entry: {
       id: components["schemas"]["Id"];
       seq: number;
@@ -354,6 +399,11 @@ export interface components {
       createdAt: string;
       /** Format: uuid */
       reversesId: string | null;
+      /**
+       * Format: uuid
+       * @description The expense this one replaced, when it was made by editExpense
+       */
+      editOf: string | null;
       reversed: boolean;
       postings: {
         memberId: components["schemas"]["Id"];
@@ -524,6 +574,56 @@ export interface operations {
       default: components["responses"]["Error"];
     };
   };
+  deleteGroup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components["parameters"]["GroupId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  renameGroup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components["parameters"]["GroupId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          name: components["schemas"]["Name"];
+        };
+      };
+    };
+    responses: {
+      /** @description Renamed */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GroupSummary"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
   listEntries: {
     parameters: {
       query?: {
@@ -567,16 +667,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": {
-          title: components["schemas"]["Name"];
-          amount: components["schemas"]["Amount"];
-          currency: components["schemas"]["Currency"];
-          payerId: components["schemas"]["Id"];
-          shares: {
-            memberId: components["schemas"]["Id"];
-            weight: number;
-          }[];
-        };
+        "application/json": components["schemas"]["ExpenseInput"];
       };
     };
     responses: {
@@ -616,6 +707,34 @@ export interface operations {
     };
     responses: {
       /** @description Payment recorded */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Entry"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  editExpense: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components["parameters"]["GroupId"];
+        entryId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExpenseInput"];
+      };
+    };
+    responses: {
+      /** @description The new version of the expense */
       201: {
         headers: {
           [name: string]: unknown;
@@ -677,6 +796,51 @@ export interface operations {
             amount: components["schemas"]["Amount"];
             /** @description Null when the receipt does not show a supported currency */
             currency: string | null;
+          };
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  askAssistant: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components["parameters"]["GroupId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          message: string;
+          receipt?: {
+            title: string;
+            amount: components["schemas"]["Amount"];
+            currency: string | null;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description A draft to confirm, or a question to answer */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            kind: "draft" | "question";
+            text: string;
+            draft?: {
+              title: string;
+              amount: components["schemas"]["Amount"];
+              currency: components["schemas"]["Currency"];
+              payerId: components["schemas"]["Id"];
+              memberIds: components["schemas"]["Id"][];
+            };
           };
         };
       };

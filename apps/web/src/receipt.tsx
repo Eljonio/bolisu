@@ -5,10 +5,10 @@ import { Failure } from "./ui.tsx";
 const MAX_SIDE = 1600;
 const QUALITY = 0.82;
 
-type Draft = { title: string; amount: number; currency: string | null };
+export type ReceiptDraft = { title: string; amount: number; currency: string | null };
 
 /** Phone photos weigh megabytes. The text stays readable at this size, and location data is dropped. */
-async function toSmallJpeg(file: File): Promise<Blob> {
+export async function toSmallJpeg(file: File): Promise<Blob> {
   const image = await createImageBitmap(file).catch(() => {
     throw new RequestError("bad_photo");
   });
@@ -23,26 +23,29 @@ async function toSmallJpeg(file: File): Promise<Blob> {
   return canvas.convertToBlob({ type: "image/jpeg", quality: QUALITY });
 }
 
+/** Sends a shrunk photo to the server, which asks Gemini and returns a draft. Nothing is saved. */
+export async function readReceipt(groupId: string, file: File): Promise<ReceiptDraft> {
+  const photo = await toSmallJpeg(file);
+  return unwrap<ReceiptDraft>(
+    client.POST("/v1/groups/{groupId}/receipts", {
+      params: { path: { groupId } },
+      body: photo as never,
+      bodySerializer: (body) => body as unknown as Blob,
+      headers: { "content-type": "image/jpeg" },
+    }),
+  );
+}
+
 export function ReceiptPhoto({
   groupId,
   onDraft,
 }: {
   groupId: string;
-  onDraft: (draft: Draft) => void;
+  onDraft: (draft: ReceiptDraft) => void;
 }) {
   const features = useFeatures();
   const read = useMutation({
-    mutationFn: async (file: File) => {
-      const photo = await toSmallJpeg(file);
-      return unwrap<Draft>(
-        client.POST("/v1/groups/{groupId}/receipts", {
-          params: { path: { groupId } },
-          body: photo as never,
-          bodySerializer: (body) => body as unknown as Blob,
-          headers: { "content-type": "image/jpeg" },
-        }),
-      );
-    },
+    mutationFn: (file: File) => readReceipt(groupId, file),
     onSuccess: onDraft,
   });
   if (!features.data?.receipts) return null;

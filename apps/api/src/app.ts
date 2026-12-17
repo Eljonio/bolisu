@@ -5,6 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import openapiGlue from "fastify-openapi-glue";
 import { parse } from "yaml";
+import type { Assistant } from "./assistant.ts";
 import type { Config } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { type Attempt, type GoogleSignIn, newAttempt } from "./google.ts";
@@ -45,6 +46,7 @@ export async function buildApp(
   readReceipt: ReceiptReader | null,
   bot: TelegramBot | null,
   google: GoogleSignIn | null,
+  assistant: Assistant | null = null,
 ) {
   const app = Fastify({
     logger: {
@@ -178,6 +180,14 @@ export async function buildApp(
       await store.markActive(request.userId);
       return store.getGroup(request.userId, params(request).groupId);
     },
+    async renameGroup(request: FastifyRequest) {
+      const { name } = request.body as Body<"renameGroup">;
+      return store.renameGroup(request.userId, params(request).groupId, name);
+    },
+    async deleteGroup(request: FastifyRequest, reply: FastifyReply) {
+      await store.deleteGroup(request.userId, params(request).groupId);
+      return reply.code(204).send();
+    },
     async listEntries(request: FastifyRequest) {
       const { before, limit } = request.query as { before?: number; limit: number };
       return store.listEntries(request.userId, params(request).groupId, before ?? null, limit);
@@ -195,6 +205,30 @@ export async function buildApp(
       return reply
         .code(201)
         .send(await store.createSettlement(request.userId, groupId, key(request), body));
+    },
+    async editExpense(request: FastifyRequest, reply: FastifyReply) {
+      const body = request.body as Body<"editExpense">;
+      const { groupId, entryId } = params(request);
+      return reply.code(201).send(await store.editExpense(request.userId, groupId, entryId, body));
+    },
+    async askAssistant(request: FastifyRequest) {
+      if (!assistant) throw new ApiError(503, "feature_off", "the assistant is switched off");
+      const { message, receipt } = request.body as Body<"askAssistant">;
+      const { groupId } = params(request);
+      if (!message.trim() && !receipt) {
+        throw new ApiError(400, "invalid_request", "write a message or attach a receipt");
+      }
+      const group = await store.getGroup(request.userId, groupId);
+      // A message costs a model call. A photo alone was already counted when it was read.
+      if (message.trim())
+        await store.claimReceiptScan(request.userId, groupId, config.receiptsPerDay);
+      return assistant({
+        message,
+        receipt: receipt ?? null,
+        members: group.members,
+        myMemberId: group.myMemberId,
+        currency: group.currency,
+      });
     },
     async reverseEntry(request: FastifyRequest, reply: FastifyReply) {
       const { groupId, entryId } = params(request);

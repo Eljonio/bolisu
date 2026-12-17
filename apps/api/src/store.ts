@@ -5,7 +5,6 @@ import {
   expensePostings,
   LedgerError,
   type Posting,
-  type Share,
   settlementPostings,
   simplify,
 } from "@bolisu/ledger";
@@ -21,7 +20,7 @@ const token = (bytes: number) => randomBytes(bytes).toString("base64url");
 
 const ENTRY = `
   select e.id, e.seq, e.kind, e.title, e.amount, e.currency, e.payer_id as "payerId",
-    e.created_at as "createdAt", e.reverses_id as "reversesId",
+    e.created_at as "createdAt", e.reverses_id as "reversesId", e.edit_of as "editOf",
     exists (select from entries r where r.reverses_id = e.id) as reversed,
     (select json_agg(json_build_object('memberId', p.member_id, 'amount', p.amount) order by p.member_id)
        from postings p where p.entry_id = e.id) as postings
@@ -42,7 +41,9 @@ type NewEntry = {
   payerId: string;
   postings: Posting[];
   reversesId?: string;
+  editOf?: string;
 };
+type ExpenseInput = Schemas["ExpenseInput"];
 
 export class Store {
   readonly #db: Db;
@@ -143,7 +144,8 @@ export class Store {
 
   async #assertMember(userId: string, groupId: string, tx: Db | Tx = this.#db): Promise<void> {
     const { rowCount } = await tx.query(
-      "select from members where group_id = $1 and user_id = $2",
+      `select from members m join groups g on g.id = m.group_id
+       where m.group_id = $1 and m.user_id = $2 and g.deleted_at is null`,
       [groupId, userId],
     );
     if (!rowCount) throw notFound("group");
@@ -158,7 +160,7 @@ export class Store {
       `select g.id, g.name, g.currency, m.id as "myMemberId",
          (select count(*) from members c where c.group_id = g.id) as "memberCount"
        from members m join groups g on g.id = m.group_id
-       where m.user_id = $1 and ($2::uuid is null or g.id = $2)
+       where m.user_id = $1 and ($2::uuid is null or g.id = $2) and g.deleted_at is null
        order by g.created_at desc`,
       [userId, groupId],
     );
@@ -188,6 +190,23 @@ export class Store {
     });
   }
 
+  renameGroup(userId: string, groupId: string, name: string) {
+    return transaction(this.#db, async (tx) => {
+      await this.#assertMember(userId, groupId, tx);
+      await tx.query("update groups set name = $2 where id = $1", [groupId, name.trim()]);
+      return this.#summary(userId, groupId, tx);
+    });
+  }
+
+  /** For every member at once. The entries stay, so a mistaken delete can be undone in the database. */
+  async deleteGroup(userId: string, groupId: string): Promise<void> {
+    await this.#assertMember(userId, groupId);
+    await this.#db.query(
+      "update groups set deleted_at = now() where id = $1 and deleted_at is null",
+      [groupId],
+    );
+  }
+
   /** One round trip: under load the number of trips costs more than the work inside them. */
   async getGroup(userId: string, groupId: string): Promise<Schemas["GroupDetail"]> {
     type Row = Omit<Schemas["GroupDetail"], "currencies"> & {
@@ -201,7 +220,7 @@ export class Store {
             select currency, member_id as "memberId", sum(amount)::bigint as amount
             from postings where group_id = g.id group by currency, member_id) s) as sums
        from groups g join members me on me.group_id = g.id and me.user_id = $2
-       where g.id = $1`,
+       where g.id = $1 and g.deleted_at is null`,
       [groupId, userId],
     );
     if (!rows[0]) throw notFound("group");
@@ -249,8 +268,8 @@ export class Store {
       throw new ApiError(422, "no_effect", "this expense does not change any balance");
     }
     const { rows } = await tx.query<{ id: string }>(
-      `insert into entries (group_id, kind, title, amount, currency, payer_id, created_by, reverses_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+      `insert into entries (group_id, kind, title, amount, currency, payer_id, created_by, reverses_id, edit_of)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
       [
         groupId,
         entry.kind,
@@ -260,6 +279,7 @@ export class Store {
         entry.payerId,
         userId,
         entry.reversesId ?? null,
+        entry.editOf ?? null,
       ],
     );
     const id = rows[0]?.id;
@@ -316,12 +336,7 @@ export class Store {
     });
   }
 
-  createExpense(
-    userId: string,
-    groupId: string,
-    key: string,
-    body: { title: string; amount: number; currency: Currency; payerId: string; shares: Share[] },
-  ) {
+  createExpense(userId: string, groupId: string, key: string, body: ExpenseInput) {
     return this.#writeOnce(
       userId,
       groupId,
@@ -337,6 +352,42 @@ export class Store {
       }),
       [body.payerId, ...body.shares.map((share) => share.memberId)],
     );
+  }
+
+  /** The old expense is reversed and the new one points to it, in one transaction. */
+  editExpense(userId: string, groupId: string, entryId: string, body: ExpenseInput) {
+    return transaction(this.#db, async (tx) => {
+      await this.#assertMember(userId, groupId, tx);
+      await tx.query("select from entries where id = $1 for update", [entryId]);
+      const original = await this.#entry(tx, groupId, entryId);
+      if (original.kind !== "expense") {
+        throw new ApiError(409, "not_editable", "only an expense can be edited");
+      }
+      if (original.reversed) {
+        throw new ApiError(409, "already_reversed", "this expense was already undone or edited");
+      }
+      await this.#assertMembers(tx, groupId, [body.payerId, ...body.shares.map((s) => s.memberId)]);
+      const postings = fromLedger(() => expensePostings(body.payerId, body.amount, body.shares));
+      await this.#insertEntry(tx, userId, groupId, {
+        kind: "reversal",
+        title: original.title,
+        amount: original.amount,
+        currency: original.currency,
+        payerId: original.payerId,
+        postings: original.postings.map((p) => ({ memberId: p.memberId, amount: -p.amount })),
+        reversesId: original.id,
+      });
+      const id = await this.#insertEntry(tx, userId, groupId, {
+        kind: "expense",
+        title: body.title,
+        amount: body.amount,
+        currency: body.currency,
+        payerId: body.payerId,
+        postings,
+        editOf: original.id,
+      });
+      return this.#entry(tx, groupId, id);
+    });
   }
 
   createSettlement(
@@ -399,7 +450,7 @@ export class Store {
   async getInvite(inviteToken: string) {
     const { rows } = await this.#db.query<{ groupName: string; memberCount: number }>(
       `select name as "groupName", (select count(*) from members m where m.group_id = g.id) as "memberCount"
-       from groups g where invite_token = $1`,
+       from groups g where invite_token = $1 and deleted_at is null`,
       [inviteToken],
     );
     if (!rows[0]) throw notFound("invite");
@@ -409,7 +460,7 @@ export class Store {
   joinGroup(userId: string, inviteToken: string) {
     return transaction(this.#db, async (tx) => {
       const { rows } = await tx.query<{ id: string }>(
-        "select id from groups where invite_token = $1",
+        "select id from groups where invite_token = $1 and deleted_at is null",
         [inviteToken],
       );
       const id = rows[0]?.id;
@@ -478,8 +529,9 @@ export class Store {
 
   async telegramAccount(telegramId: number): Promise<{ userId: string; groupId: string } | null> {
     const { rows } = await this.#db.query<{ userId: string; groupId: string }>(
-      `select id as "userId", telegram_group_id as "groupId" from users
-       where telegram_id = $1 and telegram_group_id is not null`,
+      `select u.id as "userId", u.telegram_group_id as "groupId" from users u
+       join groups g on g.id = u.telegram_group_id and g.deleted_at is null
+       where u.telegram_id = $1`,
       [telegramId],
     );
     return rows[0] ?? null;
