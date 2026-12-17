@@ -2,13 +2,13 @@
 
 ## Commands
 
-| Task | Command |
-| --- | --- |
-| Install | `npm ci` |
-| Everything CI runs | `npm run check` |
-| Lint / fix | `npm run lint` / `npm run format` |
-| Types | `npm run typecheck` |
-| Tests | `npm test` |
+| Task               | Command                           |
+| ------------------ | --------------------------------- |
+| Install            | `npm ci`                          |
+| Everything CI runs | `npm run check`                   |
+| Lint / fix         | `npm run lint` / `npm run format` |
+| Types              | `npm run typecheck`               |
+| Tests              | `npm test`                        |
 
 ## Change flow
 
