@@ -1,4 +1,5 @@
 import type { components, paths } from "@bolisu/contract";
+import { useQuery } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 
 export type Schemas = components["schemas"];
@@ -55,4 +56,12 @@ export function recordVisit(): void {
       body: { visitorId, ...(source ? { source } : {}), ...(campaign ? { campaign } : {}) },
     })
     .catch(() => {});
+}
+
+export function useFeatures() {
+  return useQuery({
+    queryKey: ["features"],
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () => unwrap(client.GET("/v1/features")),
+  });
 }

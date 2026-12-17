@@ -152,6 +152,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/groups/{groupId}/telegram-link": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** One-time link that connects the user's Telegram account to this group */
+    post: operations["linkTelegram"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/features": {
     parameters: {
       query?: never;
@@ -608,6 +625,31 @@ export interface operations {
       default: components["responses"]["Error"];
     };
   };
+  linkTelegram: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        groupId: components["parameters"]["GroupId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Link to open in Telegram, valid for one hour */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            url: string;
+          };
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
   getFeatures: {
     parameters: {
       query?: never;
@@ -625,6 +667,7 @@ export interface operations {
         content: {
           "application/json": {
             receipts: boolean;
+            telegram: boolean;
           };
         };
       };

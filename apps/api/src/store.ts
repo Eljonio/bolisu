@@ -389,6 +389,84 @@ export class Store {
       [visitorId, source, campaign],
     );
   }
+
+  async createTelegramLink(userId: string, groupId: string): Promise<string> {
+    await this.#summary(userId, groupId);
+    const secret = token(16);
+    await this.#db.query(
+      "insert into telegram_links (token_hash, user_id, group_id) values ($1, $2, $3)",
+      [hash(secret), userId, groupId],
+    );
+    return secret;
+  }
+
+  /** One-time link. A Telegram account moves to whoever linked it last. Returns the group name. */
+  linkTelegram(secret: string, telegramId: number): Promise<string | null> {
+    return transaction(this.#db, async (tx) => {
+      const { rows } = await tx.query<{ user_id: string; group_id: string; expired: boolean }>(
+        "delete from telegram_links where token_hash = $1 returning user_id, group_id, expires_at < now() as expired",
+        [hash(secret)],
+      );
+      const link = rows[0];
+      if (!link || link.expired) return null;
+      await tx.query("update users set telegram_id = null where telegram_id = $1", [telegramId]);
+      await tx.query("update users set telegram_id = $2, telegram_group_id = $3 where id = $1", [
+        link.user_id,
+        telegramId,
+        link.group_id,
+      ]);
+      return (await this.#summary(link.user_id, link.group_id, tx)).name;
+    });
+  }
+
+  async telegramAccount(telegramId: number): Promise<{ userId: string; groupId: string } | null> {
+    const { rows } = await this.#db.query<{ userId: string; groupId: string }>(
+      `select id as "userId", telegram_group_id as "groupId" from users
+       where telegram_id = $1 and telegram_group_id is not null`,
+      [telegramId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async claimTelegramUpdate(updateId: number): Promise<boolean> {
+    const { rowCount } = await this.#db.query(
+      "insert into telegram_updates (update_id) values ($1) on conflict do nothing",
+      [updateId],
+    );
+    return rowCount === 1;
+  }
+
+  async releaseTelegramUpdate(updateId: number): Promise<void> {
+    await this.#db.query("delete from telegram_updates where update_id = $1", [updateId]);
+  }
+
+  async createTelegramDraft(
+    account: { userId: string; groupId: string },
+    title: string,
+    amount: number,
+  ): Promise<string> {
+    const { rows } = await this.#db.query<{ id: string }>(
+      "insert into telegram_drafts (user_id, group_id, title, amount) values ($1, $2, $3, $4) returning id",
+      [account.userId, account.groupId, title, amount],
+    );
+    if (!rows[0]) throw new Error("draft was not created");
+    return rows[0].id;
+  }
+
+  async telegramDraft(userId: string, draftId: string) {
+    const { rows } = await this.#db.query<{
+      id: string;
+      userId: string;
+      groupId: string;
+      title: string;
+      amount: number;
+    }>(
+      `select id, user_id as "userId", group_id as "groupId", title, amount from telegram_drafts
+       where user_id = $1 and id::text = $2`,
+      [userId, draftId],
+    );
+    return rows[0] ?? null;
+  }
 }
 
 function fromLedger<T>(compute: () => T): T {

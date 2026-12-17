@@ -8,6 +8,7 @@ import { buildApp } from "../src/app.ts";
 import { connect, type Db } from "../src/db.ts";
 import { migrate } from "../src/migrate.ts";
 import { Store } from "../src/store.ts";
+import { parseExpense, TelegramBot } from "../src/telegram.ts";
 
 type Schemas = components["schemas"];
 
@@ -18,6 +19,8 @@ const PUBLIC_URL = "https://bolisu.test";
 
 let app: FastifyInstance;
 let db: Db;
+const sent: { method: string; body: Record<string, unknown> }[] = [];
+const WEBHOOK_SECRET = "hook";
 
 async function asAdmin(sql: string): Promise<void> {
   const client = new pg.Client({ connectionString: admin });
@@ -31,6 +34,11 @@ before(async () => {
   await asAdmin(`create database ${name}`);
   await migrate(databaseUrl);
   db = connect(databaseUrl, 10);
+  const store = new Store(db, 1);
+  const telegram = async <T>(method: string, body: object) => {
+    sent.push({ method, body: body as Record<string, unknown> });
+    return { username: "bolisu_test_bot" } as T;
+  };
   app = await buildApp(
     {
       databaseUrl,
@@ -41,9 +49,11 @@ before(async () => {
       sessionDays: 1,
       receiptsPerDay: 2,
       gemini: null,
+      telegram: null,
     },
-    new Store(db, 1),
+    store,
     async () => ({ title: "Magnum", amount: 1245050, currency: "KZT" }),
+    new TelegramBot(store, telegram, WEBHOOK_SECRET),
   );
 });
 
@@ -282,4 +292,64 @@ test("a receipt photo becomes a draft, for members and within the daily limit", 
   assert.equal((await send(owner, jpeg)).status, 200);
   assert.equal((await send(owner, jpeg)).status, 429);
   assert.deepEqual((await owner.group(id)).currencies, []);
+});
+
+let nextUpdate = 1;
+async function fromTelegram(telegramId: number, what: object, secret = WEBHOOK_SECRET) {
+  const payload = { update_id: nextUpdate++, ...what };
+  const headers = { "x-telegram-bot-api-secret-token": secret };
+  const deliver = () =>
+    app.inject({ method: "POST", url: "/v1/telegram/webhook", payload, headers });
+  const { statusCode } = await deliver();
+  return { status: statusCode, again: deliver, telegramId };
+}
+const says = (id: number, text: string) =>
+  fromTelegram(id, { message: { from: { id }, chat: { id, type: "private" }, text } });
+const presses = (id: number, data: string) =>
+  fromTelegram(id, {
+    callback_query: { id: "q", from: { id }, data, message: { chat: { id }, message_id: 1 } },
+  });
+
+test("an expense sent to the bot is saved once, after the button", async () => {
+  const { id, owner } = await flat("Aida", "Bek");
+  const link = await owner.call<{ url: string }>("POST", `/v1/groups/${id}/telegram-link`);
+  const start = new URL(link.body.url).searchParams.get("start");
+  await says(501, `/start ${start}`);
+  assert.match(String(sent.at(-1)?.body.text), /Готово, группа «Flat»/);
+
+  const message = await says(501, "продукты 12 000 тг");
+  const prompt = sent.at(-1)?.body;
+  assert.match(String(prompt?.text), /^продукты, 12\s000\s₸/);
+  const count = sent.length;
+  assert.equal((await message.again()).statusCode, 200);
+  assert.equal(sent.length, count, "a repeated update is ignored");
+  assert.deepEqual((await owner.group(id)).currencies, []);
+
+  const keyboard = prompt?.reply_markup as { inline_keyboard: { callback_data: string }[][] };
+  const add = keyboard.inline_keyboard[0]?.[0]?.callback_data ?? "";
+  await presses(777, add);
+  assert.deepEqual((await owner.group(id)).currencies, [], "another account cannot press it");
+  await Promise.all([presses(501, add), presses(501, add)]);
+  assert.equal((await owner.group(id)).currencies[0]?.transfers[0]?.amount, 600000);
+  await says(501, "/balance");
+  assert.match(String(sent.at(-1)?.body.text), /Bek → Aida: 6\s000\s₸/);
+
+  await says(502, `/start ${start}`);
+  assert.match(String(sent.at(-1)?.body.text), /устарела/);
+});
+
+test("the webhook refuses a wrong secret and strangers", async () => {
+  const forged = await fromTelegram(1, { message: { chat: { id: 1 } } }, "guess");
+  assert.equal(forged.status, 401);
+  await says(999, "такси 2500");
+  assert.match(String(sent.at(-1)?.body.text), /Подключить Telegram/);
+});
+
+test("amounts are read from plain phrases", () => {
+  assert.deepEqual(parseExpense("такси 2500"), { title: "такси", amount: 250000 });
+  assert.deepEqual(parseExpense("1 250,50 тенге за воду"), { title: "за воду", amount: 125050 });
+  assert.deepEqual(parseExpense("тг-канал 500 тг."), { title: "тг-канал", amount: 50000 });
+  assert.equal(parseExpense("2 пиццы 6000"), null);
+  assert.equal(parseExpense("просто текст"), null);
+  assert.equal(parseExpense("12000"), null);
 });

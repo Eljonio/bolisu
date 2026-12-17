@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
-import { client, type Schemas, unwrap } from "./api.ts";
+import { client, type Schemas, unwrap, useFeatures } from "./api.ts";
 import { CURRENCIES, type Currency, formatMoney, parseAmount } from "./money.ts";
 import { ReceiptPhoto } from "./receipt.tsx";
 import { Arrow, Failure, Field, Shell } from "./ui.tsx";
@@ -227,6 +227,31 @@ function AddExpense({ group }: { group: Group }) {
   );
 }
 
+function ConnectTelegram({ groupId }: { groupId: string }) {
+  const features = useFeatures();
+  const link = useMutation({
+    mutationFn: () =>
+      unwrap(client.POST("/v1/groups/{groupId}/telegram-link", { params: { path: { groupId } } })),
+  });
+  if (!features.data?.telegram) return null;
+  return (
+    <section className="panel stack">
+      <h2>Расходы из Telegram</h2>
+      <p>Напишите боту «продукты 12 000», и он добавит расход в эту группу.</p>
+      {link.data ? (
+        <a className="button" href={link.data.url} target="_blank" rel="noreferrer">
+          Открыть бота
+        </a>
+      ) : (
+        <button type="button" disabled={link.isPending} onClick={() => link.mutate()}>
+          Подключить Telegram
+        </button>
+      )}
+      <Failure error={link.error} />
+    </section>
+  );
+}
+
 function describe(group: Group, entry: Entry): string {
   const payer = nameOf(group, entry.payerId);
   if (entry.kind === "reversal")
@@ -362,6 +387,7 @@ export function GroupPage({ id }: { id: string }) {
         </div>
         <div className="stack more">
           {group.data.members.length > 1 && <InviteLink group={group.data} />}
+          <ConnectTelegram groupId={group.data.id} />
           <Feedback />
         </div>
       </div>
