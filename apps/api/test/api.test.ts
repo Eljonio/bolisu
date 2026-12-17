@@ -345,6 +345,27 @@ test("the webhook refuses a wrong secret and strangers", async () => {
   assert.match(String(sent.at(-1)?.body.text), /Подключить Telegram/);
 });
 
+test("an interview is saved once and without an account", async () => {
+  const body = {
+    id: randomUUID(),
+    mode: "self",
+    qualifies: true,
+    seconds: 200,
+    commitment: "trial",
+    situation: "test",
+    lastPurchase: "test",
+    settled: "test",
+    tracking: "test",
+  };
+  const send = (payload: object) =>
+    app.inject({ method: "POST", url: "/v1/interviews", payload }).then((r) => r.statusCode);
+  assert.deepEqual(await Promise.all([send(body), send(body)]), [204, 204]);
+  assert.equal(await send({ ...body, id: randomUUID(), phone: "1" }), 400);
+  const { rows } = await db.query("select answers from interviews");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].answers.situation, "test");
+});
+
 test("amounts are read from plain phrases", () => {
   assert.deepEqual(parseExpense("такси 2500"), { title: "такси", amount: 250000 });
   assert.deepEqual(parseExpense("1 250,50 тенге за воду"), { title: "за воду", amount: 125050 });

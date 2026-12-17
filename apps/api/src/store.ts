@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { components } from "@bolisu/contract";
+import type { components, operations } from "@bolisu/contract";
 import {
   balances,
   expensePostings,
@@ -14,6 +14,7 @@ import { ApiError, notFound } from "./errors.ts";
 
 type Schemas = components["schemas"];
 type Currency = Schemas["Currency"];
+type Interview = operations["addInterview"]["requestBody"]["content"]["application/json"];
 
 const hash = (value: string) => createHash("sha256").update(value).digest();
 const token = (bytes: number) => randomBytes(bytes).toString("base64url");
@@ -381,6 +382,16 @@ export class Store {
       message,
       score,
     ]);
+  }
+
+  /** The page chooses the id, so a repeated send does not count one person twice. */
+  async addInterview(interview: Interview): Promise<void> {
+    const { id, mode, sharedBy, qualifies, seconds, commitment, ...answers } = interview;
+    await this.#db.query(
+      `insert into interviews (id, mode, shared_by, qualifies, seconds, commitment, answers)
+       values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`,
+      [id, mode, sharedBy ?? null, qualifies, seconds, commitment, JSON.stringify(answers)],
+    );
   }
 
   async recordVisit(visitorId: string, source: string | null, campaign: string | null) {

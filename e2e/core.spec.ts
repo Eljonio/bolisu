@@ -95,3 +95,21 @@ test("a receipt photo fills the form and waits for confirmation", async ({ page 
   await expect(page.getByRole("heading", { name: "История" })).toBeHidden();
   await shot(page, "receipt");
 });
+
+test("an interview is answered without signing in", async ({ page }) => {
+  await page.goto("/interview?by=e2e");
+  await shot(page, "interview");
+  await noSidewaysScroll(page);
+  await page.getByLabel(/За последние три месяца/).selectOption("yes");
+  for (const label of [
+    /С кем вы живёте/,
+    /последнюю общую покупку/,
+    /вернули деньги/,
+    /Где вы записываете/,
+  ]) {
+    await page.getByLabel(label).fill("проверка формы");
+  }
+  await page.getByLabel(/помочь нам дальше/).selectOption("none");
+  await page.getByRole("button", { name: "Отправить ответы" }).click();
+  await expect(page.getByRole("heading", { name: "Спасибо, ответы записаны" })).toBeVisible();
+});

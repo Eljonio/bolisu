@@ -7,6 +7,7 @@ import { Route, Switch } from "wouter";
 import { isTemporary } from "./api.ts";
 import { GroupPage } from "./group.tsx";
 import { Home, Invite } from "./home.tsx";
+import { InterviewPage } from "./interview.tsx";
 import { Shell } from "./ui.tsx";
 
 const root = document.getElementById("root");
@@ -23,6 +24,7 @@ createRoot(root).render(
         <Route path="/" component={Home} />
         <Route path="/g/:id">{({ id }) => <GroupPage id={id} />}</Route>
         <Route path="/i/:token">{({ token }) => <Invite token={token} />}</Route>
+        <Route path="/interview" component={InterviewPage} />
         <Route>
           <Shell>
             <h1>Такой страницы нет</h1>
