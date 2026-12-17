@@ -214,8 +214,10 @@ export async function buildApp(
     });
   }
 
-  app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
-  app.get("/readyz", { config: { rateLimit: false } }, async () => {
+  app.get("/healthz", { logLevel: "warn", config: { rateLimit: false } }, async () => ({
+    ok: true,
+  }));
+  app.get("/readyz", { logLevel: "warn", config: { rateLimit: false } }, async () => {
     await store.ping();
     return { ok: true };
   });

@@ -17,4 +17,4 @@ COPY apps/api ./apps/api
 COPY docs/specs/openapi.yaml ./docs/specs/openapi.yaml
 USER 1000:1000
 EXPOSE 3000
-CMD ["node", "apps/api/src/server.ts"]
+CMD ["node", "--import", "./apps/api/src/telemetry.ts", "apps/api/src/server.ts"]

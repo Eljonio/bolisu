@@ -45,3 +45,6 @@ database:
 # Third-party keys from Google Secret Manager: one JSON object, such as {"GEMINI_API_KEY": "..."}.
 # An empty name means those features stay off.
 externalSecret: { project: "", name: "" }
+
+# OpenTelemetry Collector address. Empty switches telemetry off.
+otlpEndpoint: http://collector.observability:4318

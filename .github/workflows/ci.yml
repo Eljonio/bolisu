@@ -81,6 +81,8 @@ jobs:
             helm lint infra/helm/bolisu -f "infra/helm/bolisu/values-$env.yaml"
             helm template bolisu infra/helm/bolisu -n "$env" -f "infra/helm/bolisu/values-$env.yaml" >/dev/null
           done
+          helm dependency update infra/helm/observability
+          helm lint infra/helm/observability
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 10

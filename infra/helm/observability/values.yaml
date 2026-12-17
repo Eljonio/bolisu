@@ -1,0 +1,38 @@
+image: grafana/otel-lgtm@sha256:6e5adca86c16a083ab3b0b64a2b023e0edf2ab4aafd2135482fabc2e0e443de2
+host: ""
+clusterIssuer: ""
+storage: 10Gi
+resources:
+  requests: { cpu: 250m, memory: 1Gi }
+  limits: { cpu: "2", memory: 2Gi }
+# Secret with the key "password" for the Grafana admin. Created by the chart when empty.
+adminSecret: ""
+# Secret with "token" and "chat" for phone alerts. Alerts stay inside Grafana when empty.
+telegramSecret: ""
+slo: { p95Seconds: 0.5, errorRatio: 0.02 }
+
+collector:
+  fullnameOverride: collector
+  mode: daemonset
+  image: { repository: otel/opentelemetry-collector-contrib }
+  presets:
+    logsCollection: { enabled: true }
+    kubernetesAttributes: { enabled: true }
+    kubeletMetrics: { enabled: true }
+  service: { enabled: true }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+  config:
+    receivers:
+      # Asks the app the same question a user's browser would. Catches an outage with no traffic.
+      httpcheck:
+        collection_interval: 15s
+        targets: [{ method: GET, endpoints: ["http://bolisu-api.prod:3000/readyz"] }]
+    exporters:
+      otlp_http: { endpoint: "http://lgtm:4318" }
+    service:
+      pipelines:
+        traces: { exporters: [otlp_http] }
+        metrics: { receivers: [otlp, kubeletstats, httpcheck], exporters: [otlp_http] }
+        logs: { exporters: [otlp_http] }
