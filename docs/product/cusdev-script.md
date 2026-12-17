@@ -35,6 +35,12 @@ Pick one that fits, and record the answer as given:
 
 "Классная идея" and "я бы пользовался" are recorded as no commitment.
 
+## Written interviews
+
+The same questions are on `/interview`. A link `/interview?by=<name>` shows who shared it. During a call the interviewer opens `/interview?mode=call&by=<name>` and types the answers. Written answers are marked as such in the log: they are weaker evidence than a conversation, because nobody asks a follow-up.
+
+The log is exported with `node apps/api/src/interviews.ts`.
+
 ## Banned
 
 - "Вы бы пользовались приложением, которое...?"

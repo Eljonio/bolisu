@@ -322,6 +322,49 @@ paths:
       responses:
         "204": { description: Recorded }
         default: { $ref: "#/components/responses/Error" }
+  /v1/interviews:
+    post:
+      operationId: addInterview
+      summary: One research interview without names, answered alone or typed by an interviewer
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                [
+                  id,
+                  mode,
+                  qualifies,
+                  seconds,
+                  commitment,
+                  situation,
+                  lastPurchase,
+                  settled,
+                  tracking,
+                ]
+              properties:
+                id: { $ref: "#/components/schemas/Id" }
+                mode: { type: string, enum: [self, call] }
+                sharedBy: { type: string, maxLength: 60 }
+                qualifies: { type: boolean }
+                seconds: { type: integer, minimum: 0, maximum: 86400 }
+                commitment: { type: string, enum: [intro, trial, none] }
+                situation: { $ref: "#/components/schemas/Answer" }
+                lastPurchase: { $ref: "#/components/schemas/Answer" }
+                settled: { $ref: "#/components/schemas/Answer" }
+                tracking: { $ref: "#/components/schemas/Answer" }
+                conflict: { $ref: "#/components/schemas/Answer" }
+                loss: { $ref: "#/components/schemas/Answer" }
+                tried: { $ref: "#/components/schemas/Answer" }
+                paidApps: { $ref: "#/components/schemas/Answer" }
+                missed: { $ref: "#/components/schemas/Answer" }
+      responses:
+        "204": { description: Saved }
+        default: { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: bolisu_session }
@@ -341,6 +384,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Answer: { type: string, maxLength: 1500 }
     Id: { type: string, format: uuid }
     Name: { type: string, minLength: 1, maxLength: 80, pattern: "\\S" }
     Currency: { type: string, enum: [KZT, USD, EUR, RUB, TRY, KGS, UZS, GEL, AED, THB] }

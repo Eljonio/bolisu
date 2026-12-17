@@ -175,6 +175,10 @@ export async function buildApp(
       await store.addFeedback(request.userId, message, score ?? null);
       return reply.code(204).send();
     },
+    async addInterview(request: FastifyRequest, reply: FastifyReply) {
+      await store.addInterview(request.body as Body<"addInterview">);
+      return reply.code(204).send();
+    },
     async recordVisit(request: FastifyRequest, reply: FastifyReply) {
       const { visitorId, source, campaign } = request.body as Body<"recordVisit">;
       await store.recordVisit(visitorId, source ?? null, campaign ?? null);

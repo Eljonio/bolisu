@@ -237,10 +237,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/interviews": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** One research interview without names, answered alone or typed by an interviewer */
+    post: operations["addInterview"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    Answer: string;
     /** Format: uuid */
     Id: string;
     Name: string;
@@ -767,6 +785,47 @@ export interface operations {
     };
     responses: {
       /** @description Recorded */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  addInterview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          id: components["schemas"]["Id"];
+          /** @enum {string} */
+          mode: "self" | "call";
+          sharedBy?: string;
+          qualifies: boolean;
+          seconds: number;
+          /** @enum {string} */
+          commitment: "intro" | "trial" | "none";
+          situation: components["schemas"]["Answer"];
+          lastPurchase: components["schemas"]["Answer"];
+          settled: components["schemas"]["Answer"];
+          tracking: components["schemas"]["Answer"];
+          conflict?: components["schemas"]["Answer"];
+          loss?: components["schemas"]["Answer"];
+          tried?: components["schemas"]["Answer"];
+          paidApps?: components["schemas"]["Answer"];
+          missed?: components["schemas"]["Answer"];
+        };
+      };
+    };
+    responses: {
+      /** @description Saved */
       204: {
         headers: {
           [name: string]: unknown;
