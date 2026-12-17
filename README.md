@@ -43,6 +43,7 @@ Entries never change, balances are always computed from them, and the API contra
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Is there demand?             | [Pain mining](docs/product/pain-mining.md), [office hours](docs/product/office-hours.md), [unit economics](docs/product/unit-economics.md)                             |
 | How do agents work here?     | [Orchestrator](docs/agents/ORCHESTRATOR.md), [skills](docs/agents/SKILLS_INVENTORY.md), [AGENTS.md](AGENTS.md)                                                         |
+| How is the AI part checked?  | [Receipt evals](evals/README.md)                                                                                                                                       |
 | What does it carry?          | [Load test report](docs/load-testing/REPORT.md)                                                                                                                        |
 | What happens when it breaks? | [Runbooks](docs/infra/RUNBOOKS.md), [game day](docs/infra/game-day.md), [postmortem](docs/infra/postmortem-01.md), [restore drill](docs/infra/backup-restore-drill.md) |
 | What does it cost?           | [FinOps](docs/infra/finops.md)                                                                                                                                         |
