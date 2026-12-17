@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { type FormEvent, useRef, useState } from "react";
 import { client, type Schemas, unwrap } from "./api.ts";
 import { CURRENCIES, type Currency, formatMoney, parseAmount } from "./money.ts";
+import { ReceiptPhoto } from "./receipt.tsx";
 import { Arrow, Failure, Field, Shell } from "./ui.tsx";
 
 type Group = Schemas["GroupDetail"];
@@ -139,21 +140,27 @@ function AddExpense({ group }: { group: Group }) {
         }),
       ),
   });
+  const form = useRef<HTMLFormElement>(null);
+  const fill = (name: string, value: string) => {
+    const field = form.current?.elements.namedItem(name);
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
+      field.value = value;
+  };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const element = event.currentTarget;
-    const form = new FormData(element);
-    const amount = parseAmount(String(form.get("amount")));
-    const members = form.getAll("member").map(String);
+    const data = new FormData(element);
+    const amount = parseAmount(String(data.get("amount")));
+    const members = data.getAll("member").map(String);
     if (amount === null) return setProblem(new Error("Введите сумму числом, например 12 500"));
     if (members.length === 0) return setProblem(new Error("Отметьте, на кого делим"));
     setProblem(null);
     add.mutate(
       {
-        title: String(form.get("title")),
+        title: String(data.get("title")),
         amount,
-        currency: String(form.get("currency")) as Currency,
-        payerId: String(form.get("payer")),
+        currency: String(data.get("currency")) as Currency,
+        payerId: String(data.get("payer")),
         shares: members.map((memberId) => ({ memberId, weight: 1 })),
       },
       {
@@ -166,8 +173,17 @@ function AddExpense({ group }: { group: Group }) {
     );
   };
   return (
-    <form className="panel stack" onSubmit={submit} onChange={key.renew}>
+    <form ref={form} className="panel stack" onSubmit={submit} onChange={key.renew}>
       <h2>Добавить расход</h2>
+      <ReceiptPhoto
+        groupId={group.id}
+        onDraft={(draft) => {
+          key.renew();
+          fill("title", draft.title);
+          fill("amount", (draft.amount / 100).toFixed(2).replace(".", ","));
+          if (draft.currency) fill("currency", draft.currency);
+        }}
+      />
       <Field label="За что">
         <input name="title" required maxLength={80} placeholder="Продукты" />
       </Field>

@@ -286,6 +286,39 @@ legend {
   color: var(--owes);
   font-weight: 600;
 }
+.receipt {
+  gap: 0.4rem;
+}
+.receipt small {
+  color: var(--muted);
+}
+.upload {
+  display: grid;
+  place-items: center;
+  min-height: 3rem;
+  padding: 0.5rem 1rem;
+  border: 1px dashed var(--accent);
+  border-radius: 10px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.upload:has(:disabled) {
+  opacity: 0.55;
+  cursor: progress;
+}
+.upload:has(:focus-visible) {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+.upload input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+}
 .columns {
   display: grid;
   gap: 1.5rem;

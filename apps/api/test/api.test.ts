@@ -39,8 +39,11 @@ before(async () => {
       poolSize: 10,
       rateLimitPerMinute: 10_000,
       sessionDays: 1,
+      receiptsPerDay: 2,
+      gemini: null,
     },
     new Store(db, 1),
+    async () => ({ title: "Magnum", amount: 1245050, currency: "KZT" }),
   );
 });
 
@@ -62,7 +65,7 @@ class Person {
     const response = await app.inject({
       method,
       url,
-      ...(payload ? { payload } : {}),
+      ...(payload ? { payload: payload as Buffer } : {}),
       headers: { origin: PUBLIC_URL, cookie: this.cookie, ...headers },
     });
     const session = response.cookies.find((c) => c.name === "bolisu_session");
@@ -261,4 +264,22 @@ test("visit, feedback and sign-out", async () => {
   );
   assert.equal((await aida.call("DELETE", "/v1/session")).status, 204);
   assert.equal((await aida.call("GET", "/v1/me")).status, 401);
+});
+
+test("a receipt photo becomes a draft, for members and within the daily limit", async () => {
+  const { id, owner } = await flat("Aida", "Bek");
+  const url = `/v1/groups/${id}/receipts`;
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+  const send = (person: Person, photo: Buffer) =>
+    person.call("POST", url, photo, { "content-type": "image/jpeg" });
+  assert.equal((await send(await signIn("Eve"), jpeg)).status, 404);
+  assert.equal((await send(owner, Buffer.from("not a photo"))).status, 400);
+  const draft = await send(owner, jpeg);
+  assert.deepEqual(draft, {
+    status: 200,
+    body: { title: "Magnum", amount: 1245050, currency: "KZT" },
+  });
+  assert.equal((await send(owner, jpeg)).status, 200);
+  assert.equal((await send(owner, jpeg)).status, 429);
+  assert.deepEqual((await owner.group(id)).currencies, []);
 });
