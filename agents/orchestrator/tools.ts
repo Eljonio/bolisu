@@ -43,6 +43,9 @@ const WRITE = [...READ, "Edit", "Write", "Bash"];
 const COMMANDS = ["Bash(npm run *)", "Bash(npm test*)", "Bash(git diff*)", "Bash(git status*)"];
 /** The agent works on text from outside, so it gets a path to its programs and nothing secret. */
 const PASSED = ["PATH", "HOME", "LANG", "TERM", "TEST_DATABASE_URL"];
+/** Checks run code the agent wrote, so they get the same bare environment and never the orchestrator's tokens. */
+export const bareEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(PASSED.flatMap((key) => (process.env[key] ? [[key, process.env[key]]] : [])));
 
 export const claude: Agent = async (ask) => {
   const write = ask.access === "write";
@@ -61,8 +64,11 @@ export const claude: Agent = async (ask) => {
     "--",
     ask.prompt,
   ];
-  const env = Object.fromEntries(PASSED.map((key) => [key, process.env[key]]));
-  const { ok, output } = await shell("claude", args, { cwd: ask.cwd, timeoutMs: 1_200_000, env });
+  const { ok, output } = await shell("claude", args, {
+    cwd: ask.cwd,
+    timeoutMs: 1_200_000,
+    env: bareEnv(),
+  });
   const line = output.split("\n").findLast((text) => text.startsWith("{"));
   if (!line) throw new Error(ok ? "the agent gave no answer" : output.slice(0, 300));
   const result = JSON.parse(line);
