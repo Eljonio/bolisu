@@ -55,6 +55,15 @@ jobs:
         with:
           fetch-depth: 0
       - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 git /repo --redact --verbose
+  sast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          docker run --rm -v "$PWD:/src" semgrep/semgrep:1.170.0 semgrep scan --error --metrics=off
+          --config p/typescript --config p/react --config p/nodejs --config p/owasp-top-ten
+          --config p/dockerfile --config p/github-actions
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 15

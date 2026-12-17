@@ -42,7 +42,8 @@ export async function buildApp(
       level: process.env.LOG_LEVEL ?? "info",
       redact: ["req.headers.cookie", "req.headers.authorization"],
     },
-    trustProxy: true,
+    // Only our own proxies are believed. Anything further left in the header is typed by the visitor.
+    trustProxy: ["loopback", "uniquelocal"],
     bodyLimit: 64 * 1024,
     ajv: { customOptions: { removeAdditional: false, coerceTypes: "array" } },
   });

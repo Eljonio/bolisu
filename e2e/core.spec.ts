@@ -113,3 +113,14 @@ test("an interview is answered without signing in", async ({ page }) => {
   await page.getByRole("button", { name: "Отправить ответы" }).click();
   await expect(page.getByRole("heading", { name: "Спасибо, ответы записаны" })).toBeVisible();
 });
+
+test("markup in names is shown, not executed", async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await createGroup(page, "Аида", "<img src=x onerror=alert(1)>");
+  await page.waitForTimeout(300);
+  expect(dialogs).toEqual([]);
+});
