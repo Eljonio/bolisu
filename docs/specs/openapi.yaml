@@ -218,6 +218,23 @@ paths:
                     type: [string, "null"]
                     description: Null when the receipt does not show a supported currency
         default: { $ref: "#/components/responses/Error" }
+  /v1/groups/{groupId}/telegram-link:
+    post:
+      operationId: linkTelegram
+      summary: One-time link that connects the user's Telegram account to this group
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "201":
+          description: Link to open in Telegram, valid for one hour
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+        default: { $ref: "#/components/responses/Error" }
   /v1/features:
     get:
       operationId: getFeatures
@@ -230,9 +247,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [receipts]
+                required: [receipts, telegram]
                 properties:
                   receipts: { type: boolean }
+                  telegram: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
   /v1/invites/{token}:
     parameters:

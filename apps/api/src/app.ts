@@ -9,6 +9,7 @@ import type { Config } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import type { ReceiptReader } from "./receipts.ts";
 import type { Store } from "./store.ts";
+import type { TelegramBot, Update } from "./telegram.ts";
 
 const SPEC = new URL("../../../docs/specs/openapi.yaml", import.meta.url);
 const SESSION_COOKIE = "bolisu_session";
@@ -30,7 +31,12 @@ type Body<K extends keyof operations> = operations[K] extends {
   : never;
 type Params = { groupId: string; entryId: string; token: string };
 
-export async function buildApp(config: Config, store: Store, readReceipt: ReceiptReader | null) {
+export async function buildApp(
+  config: Config,
+  store: Store,
+  readReceipt: ReceiptReader | null,
+  bot: TelegramBot | null,
+) {
   const app = Fastify({
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
@@ -151,7 +157,12 @@ export async function buildApp(config: Config, store: Store, readReceipt: Receip
       return readReceipt(photo);
     },
     async getFeatures() {
-      return { receipts: readReceipt !== null };
+      return { receipts: readReceipt !== null, telegram: bot !== null };
+    },
+    async linkTelegram(request: FastifyRequest, reply: FastifyReply) {
+      if (!bot) throw new ApiError(503, "feature_off", "Telegram is switched off");
+      const url = await bot.linkUrl(request.userId, params(request).groupId);
+      return reply.code(201).send({ url });
     },
     async getInvite(request: FastifyRequest) {
       return store.getInvite(params(request).token);
@@ -193,6 +204,15 @@ export async function buildApp(config: Config, store: Store, readReceipt: Receip
     serviceHandlers,
     securityHandlers,
   });
+
+  if (bot) {
+    const config = { rateLimit: false };
+    app.post("/v1/telegram/webhook", { config }, async (request) => {
+      bot.assertGenuine(request.headers["x-telegram-bot-api-secret-token"]);
+      await bot.handle(request.body as Update);
+      return { ok: true };
+    });
+  }
 
   app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
   app.get("/readyz", { config: { rateLimit: false } }, async () => {

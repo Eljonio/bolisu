@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { client, RequestError, unwrap } from "./api.ts";
+import { useMutation } from "@tanstack/react-query";
+import { client, RequestError, unwrap, useFeatures } from "./api.ts";
 import { Failure } from "./ui.tsx";
 
 const MAX_SIDE = 1600;
@@ -30,11 +30,7 @@ export function ReceiptPhoto({
   groupId: string;
   onDraft: (draft: Draft) => void;
 }) {
-  const features = useQuery({
-    queryKey: ["features"],
-    staleTime: Number.POSITIVE_INFINITY,
-    queryFn: () => unwrap(client.GET("/v1/features")),
-  });
+  const features = useFeatures();
   const read = useMutation({
     mutationFn: async (file: File) => {
       const photo = await toSmallJpeg(file);
