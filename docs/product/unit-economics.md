@@ -39,7 +39,7 @@ Hypothesis, not validated: adding expenses stays free forever, a household pays 
 ## What the numbers say
 
 - Below roughly 1,250 active users the server costs more than the product earns.
-- Receipts are the only cost that grows with use. Three photos a day per person is the cap.
+- Receipts are the only cost that grows with use. The cap is 20 photos a day per person, so one person on the cap costs about $3.20 a month. It should drop to 5 before the product is opened to strangers.
 - Nobody has been asked to pay. Until the interviews say otherwise, 990 ₸ and 3% are guesses.
 
 ## Growth loop
