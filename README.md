@@ -15,13 +15,13 @@ flowchart LR
 
 | Area           | Works                                                                                                                                          | Missing                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Product        | Groups, invites, expenses, undo, settlement, history, interview form                                                                           | **Public address, interviews, users**                 |
+| Product        | Groups, invites, expenses, undo, settlement, history, interview form                                                                           | **Interviews, users**                                 |
 | Integrations   | Gemini, Telegram and Google sign-in against local fakes                                                                                        | Live keys                                             |
 | Agents         | Orchestrator tested with a fake agent. On-call responder [tried on a real outage](docs/agents/oncall-drill.md). Phone bot written, not started | A live run, so no logs and no cost per feature        |
 | Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop                                                                                       | A run against the server                              |
 | Infrastructure | `bolisu.kz` bought at PS.kz, zone and tunnel created by OpenTofu. Helm charts, alerts, backups and drills on a local cluster                   | Delegation in the `.kz` registry, a server, TLS grade |
 
-**No live link yet.** The domain was bought on 2026-12-17 and its name servers point to Cloudflare, but the `.kz` registry has not published it. Until there is a server, the production namespace runs on a laptop behind the tunnel: `https://bolisu.kz` will answer only while that laptop is on.
+**Live: [bolisu.gf-ops.com](https://bolisu.gf-ops.com)**, interview form: [/interview](https://bolisu.gf-ops.com/interview). This is a temporary address. `bolisu.kz` was bought on 2026-12-17 and points to Cloudflare, but the `.kz` registry has not published it yet. Until there is a server, production runs on a laptop behind the tunnel, so the site answers only while that laptop is on.
 
 ## Quickstart
 
