@@ -1,0 +1,44 @@
+name: release
+on:
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true }
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: bolisu
+          location: ${{ vars.GCP_ZONE }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+      - name: Release, and roll back if it does not become ready
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: |
+          helm upgrade --install bolisu infra/helm/bolisu \
+            --namespace "$TARGET" --create-namespace \
+            --values "infra/helm/bolisu/values-$TARGET.yaml" \
+            --set image.registry="${{ vars.IMAGE_REGISTRY }}" --set image.tag="$GITHUB_SHA" \
+            --set database.backup.destination="gs://${{ vars.BACKUP_BUCKET }}/$TARGET" \
+            --set database.backup.identity="${{ vars.BACKUP_IDENTITY }}" \
+            --rollback-on-failure --wait --timeout 10m
+      - name: Smoke test, roll back on failure
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: |
+          host=$(helm get values bolisu --namespace "$TARGET" --all --output json | jq -r .host)
+          infra/docker/smoke.sh "https://$host" || { helm rollback bolisu --namespace "$TARGET" --wait; exit 1; }

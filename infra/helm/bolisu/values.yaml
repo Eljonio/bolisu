@@ -40,7 +40,7 @@ database:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 512Mi }
-  backup: { destination: "", schedule: "0 0 21 * * *", retention: 14d }
+  backup: { destination: "", schedule: "0 0 21 * * *", retention: 14d, identity: "" }
 
 # Name of a Secret with third-party keys. Empty means those features stay off.
 externalSecretName: ""

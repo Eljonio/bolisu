@@ -81,3 +81,15 @@ jobs:
             helm lint infra/helm/bolisu -f "infra/helm/bolisu/values-$env.yaml"
             helm template bolisu infra/helm/bolisu -n "$env" -f "infra/helm/bolisu/values-$env.yaml" >/dev/null
           done
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: infra/terraform } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.12
+      - run: tofu fmt -check -recursive
+      - run: tofu init -backend=false
+      - run: tofu validate
