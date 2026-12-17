@@ -1,0 +1,56 @@
+{{- $db := .Values.database -}}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: {{- include "bolisu.labels" (dict "root" . "name" "db") | nindent 4 }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  instances: {{ $db.instances }}
+  storage: { size: {{ $db.storage }} }
+  resources: {{- toYaml $db.resources | nindent 4 }}
+  postgresql:
+    parameters:
+      max_connections: {{ $db.maxConnections | quote }}
+      pg_stat_statements.track: all
+  bootstrap:
+    initdb:
+      database: bolisu
+      owner: bolisu
+      # The pooler drops per-connection settings, so the limit lives on the role.
+      postInitSQL: ["alter role bolisu set statement_timeout = '5s'"]
+  {{- if $db.backup.destination }}
+  backup:
+    retentionPolicy: {{ $db.backup.retention }}
+    barmanObjectStore:
+      destinationPath: {{ $db.backup.destination }}
+      googleCredentials: { gkeEnvironment: true }
+  {{- end }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: {{ .Release.Name }}-db-pooler
+  labels: {{- include "bolisu.labels" (dict "root" . "name" "db-pooler") | nindent 4 }}
+spec:
+  cluster: { name: {{ .Release.Name }}-db }
+  instances: {{ $db.pooler.instances }}
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      default_pool_size: {{ $db.pooler.poolSize | quote }}
+      max_client_conn: {{ $db.pooler.maxClients | quote }}
+      ignore_startup_parameters: statement_timeout
+{{- if $db.backup.destination }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ .Release.Name }}-db-daily
+  labels: {{- include "bolisu.labels" (dict "root" . "name" "db") | nindent 4 }}
+spec:
+  schedule: {{ $db.backup.schedule | quote }}
+  cluster: { name: {{ .Release.Name }}-db }
+  backupOwnerReference: self
+{{- end }}

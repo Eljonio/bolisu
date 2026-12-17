@@ -70,3 +70,14 @@ jobs:
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 \
               image --scanners vuln --severity CRITICAL --exit-code 1 --quiet "$image"
           done
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Both environments render
+        run: |
+          for env in dev prod; do
+            helm lint infra/helm/bolisu -f "infra/helm/bolisu/values-$env.yaml"
+            helm template bolisu infra/helm/bolisu -n "$env" -f "infra/helm/bolisu/values-$env.yaml" >/dev/null
+          done

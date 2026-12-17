@@ -1,0 +1,3 @@
+host: dev.bolisu.kz
+apiHost: api-dev.bolisu.kz
+ingress: { clusterIssuer: letsencrypt }

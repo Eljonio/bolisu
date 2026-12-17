@@ -1,0 +1,33 @@
+{{- $ctx := dict "root" . "name" "web" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-web
+  labels: {{- include "bolisu.labels" $ctx | nindent 4 }}
+spec:
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector:
+    matchLabels: {{- include "bolisu.labels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bolisu.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "bolisu.podSecurity" . | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "bolisu.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "bolisu.containerSecurity" . | nindent 10 }}
+          ports: [{ name: http, containerPort: 8080 }]
+          env: [{ name: API_UPSTREAM, value: "http://{{ .Release.Name }}-api:3000" }]
+          lifecycle: { preStop: { sleep: { seconds: 5 } } }
+          startupProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 1, failureThreshold: 30 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: conf, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
