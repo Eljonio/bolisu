@@ -1,0 +1,46 @@
+# Defaults are safe for a small environment. values-dev.yaml and values-prod.yaml override them.
+host: bolisu.localhost
+apiHost: ""
+# Address people open. Empty means https://<host>.
+publicUrl: ""
+
+image:
+  registry: ""
+  tag: local
+  pullPolicy: IfNotPresent
+
+api:
+  replicas: { min: 1, max: 3 }
+  targetCpu: 65
+  dbPoolSize: 10
+  rateLimitPerMinute: 300
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 384Mi }
+
+web:
+  replicas: { min: 1, max: 3 }
+  targetCpu: 70
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { cpu: 250m, memory: 96Mi }
+
+ingress:
+  className: traefik
+  clusterIssuer: ""
+  average: 50
+  burst: 100
+  maxBodyBytes: 1048576
+
+database:
+  instances: 1
+  storage: 2Gi
+  maxConnections: 100
+  pooler: { instances: 1, poolSize: 20, maxClients: 1000 }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  backup: { destination: "", schedule: "0 0 21 * * *", retention: 14d }
+
+# Name of a Secret with third-party keys. Empty means those features stay off.
+externalSecretName: ""

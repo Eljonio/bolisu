@@ -1,0 +1,37 @@
+{{- range $name, $port := dict "api" 3000 "web" 8080 }}
+{{- $ctx := dict "root" $ "name" $name }}
+{{- $app := index $.Values $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels: {{- include "bolisu.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "bolisu.labels" $ctx | nindent 4 }}
+  ports: [{ name: http, port: {{ $port }}, targetPort: http }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels: {{- include "bolisu.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $.Release.Name }}-{{ $name }} }
+  minReplicas: {{ $app.replicas.min }}
+  maxReplicas: {{ $app.replicas.max }}
+  behavior: { scaleUp: { stabilizationWindowSeconds: 0 }, scaleDown: { stabilizationWindowSeconds: 120 } }
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ $app.targetCpu }} } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels: {{- include "bolisu.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "bolisu.labels" $ctx | nindent 6 }}
+{{- end }}

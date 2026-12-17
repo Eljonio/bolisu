@@ -1,0 +1,58 @@
+{{- $ns := .Release.Namespace }}
+{{- $name := .Release.Name }}
+{{- $chain := printf "%s-%s-rate@kubernetescrd,%s-%s-body@kubernetescrd,%s-%s-headers@kubernetescrd,%s-%s-compress@kubernetescrd" $ns $name $ns $name $ns $name $ns $name }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: {{ $name }}-rate }
+spec: { rateLimit: { average: {{ .Values.ingress.average }}, burst: {{ .Values.ingress.burst }} } }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: {{ $name }}-body }
+spec: { buffering: { maxRequestBodyBytes: {{ int64 .Values.ingress.maxBodyBytes }} } }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: {{ $name }}-headers }
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    contentTypeNosniff: true
+    customFrameOptionsValue: DENY
+    referrerPolicy: strict-origin-when-cross-origin
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: {{ $name }}-compress }
+spec: { compress: {} }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $chain }}
+    {{- with .Values.ingress.clusterIssuer }}
+    cert-manager.io/cluster-issuer: {{ . }}
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.clusterIssuer }}
+  tls:
+    - secretName: {{ $name }}-tls
+      hosts: [{{ .Values.host }}{{ with .Values.apiHost }}, {{ . }}{{ end }}]
+  {{- end }}
+  rules:
+    - host: {{ .Values.host }}
+      http:
+        paths:
+          - { path: /v1, pathType: Prefix, backend: { service: { name: {{ $name }}-api, port: { name: http } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: {{ $name }}-web, port: { name: http } } } }
+    {{- with .Values.apiHost }}
+    - host: {{ . }}
+      http:
+        paths:
+          - { path: /v1, pathType: Prefix, backend: { service: { name: {{ $name }}-api, port: { name: http } } } }
+    {{- end }}
