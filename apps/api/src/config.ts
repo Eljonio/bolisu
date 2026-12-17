@@ -7,6 +7,8 @@ function required(name: string): string {
 export type Config = {
   databaseUrl: string;
   publicUrl: string;
+  /** Without it limits are counted by each process and bot messages are handled in the request. */
+  redisUrl: string | null;
   port: number;
   poolSize: number;
   rateLimitPerMinute: number;
@@ -24,6 +26,7 @@ export function loadConfig(): Config {
   return {
     databaseUrl: required("DATABASE_URL"),
     publicUrl: required("PUBLIC_URL"),
+    redisUrl: process.env.REDIS_URL ?? null,
     port: Number(process.env.PORT ?? 3000),
     poolSize: Number(process.env.DB_POOL_SIZE ?? 10),
     rateLimitPerMinute: Number(process.env.RATE_LIMIT_PER_MINUTE ?? 1200),

@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import type { Config } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { type Attempt, type GoogleSignIn, newAttempt } from "./google.ts";
+import { quickRedis, UpdateQueue } from "./queue.ts";
 import type { ReceiptReader } from "./receipts.ts";
 import type { Store } from "./store.ts";
 import type { TelegramBot, Update } from "./telegram.ts";
@@ -67,7 +68,15 @@ export async function buildApp(
     (_request, body, done) => done(null, body),
   );
   await app.register(cookie);
-  await app.register(rateLimit, { max: config.rateLimitPerMinute, timeWindow: "1 minute" });
+  const redis = config.redisUrl ? quickRedis(config.redisUrl) : null;
+  redis?.on("error", (err) => app.log.warn({ err }, "Valkey is not available"));
+  await app.register(rateLimit, {
+    max: config.rateLimitPerMinute,
+    timeWindow: "1 minute",
+    ...(redis ? { redis } : {}),
+    // The site matters more than its limits. Traefik keeps its own limit meanwhile.
+    skipOnError: true,
+  });
 
   /** Browsers always send Origin on cross-site writes, so a foreign one is a forged request. */
   app.addHook("onRequest", async (request) => {
@@ -255,14 +264,23 @@ export async function buildApp(
   });
 
   if (bot) {
-    const config = { rateLimit: false };
-    app.post("/v1/telegram/webhook", { config }, async (request) => {
+    const queue = config.redisUrl
+      ? new UpdateQueue(
+          config.redisUrl,
+          (update) => bot.handle(update),
+          (err) => app.log.warn({ err }, "bot queue"),
+        )
+      : null;
+    app.addHook("onClose", async () => queue?.close());
+    app.post("/v1/telegram/webhook", { config: { rateLimit: false } }, async (request) => {
       bot.assertGenuine(request.headers["x-telegram-bot-api-secret-token"]);
-      await bot.handle(request.body as Update);
+      const update = request.body as Update;
+      await (queue ? queue.add(update) : bot.handle(update));
       return { ok: true };
     });
   }
 
+  app.addHook("onClose", async () => redis?.disconnect());
   app.get("/healthz", { logLevel: "warn", config: { rateLimit: false } }, async () => ({
     ok: true,
   }));

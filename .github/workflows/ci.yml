@@ -22,7 +22,11 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U bolisu" --health-interval 3s --health-retries 10
+      valkey:
+        image: valkey/valkey:9.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+        ports: ["6379:6379"]
     env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379
       TEST_DATABASE_URL: postgres://bolisu:ci-only@127.0.0.1:5432/bolisu
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
