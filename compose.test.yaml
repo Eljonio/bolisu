@@ -1,0 +1,13 @@
+# What the tests need: docker compose -f compose.test.yaml up -d --wait
+name: bolisu-test
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: bolisu, POSTGRES_PASSWORD: change-me, POSTGRES_DB: bolisu }
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "bolisu"], interval: 2s, retries: 20 }
+  valkey:
+    image: valkey/valkey:9.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    ports: ["127.0.0.1:56379:6379"]
+    healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 2s, retries: 20 }

@@ -1,6 +1,6 @@
 {
   "name": "bolisu",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,7 +15,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/web",
-    "test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\" \"agents/test/**/*.test.ts\" \"evals/test/*.test.ts\"",
+    "test": "node --test --test-timeout=60000 \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\" \"agents/test/**/*.test.ts\" \"evals/test/*.test.ts\"",
     "check": "npm run lint && npm run typecheck && npm test",
     "contract": "openapi-typescript docs/specs/openapi.yaml -o packages/contract/src/schema.ts && biome format --write packages/contract/src/schema.ts",
     "build": "npm run build -w @bolisu/web",

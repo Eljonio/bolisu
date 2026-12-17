@@ -29,8 +29,10 @@ Requires Node.js 24 and Docker.
 
 ```sh
 npm ci
-docker compose up --build   # the whole application
-npm run check               # lint, types, tests. Needs PostgreSQL, see AGENTS.md
+docker compose up --build                           # the whole application on port 8088
+
+docker compose -f compose.test.yaml up -d --wait    # PostgreSQL and Valkey for the tests
+npm run check                                       # lint, types, tests
 ```
 
 ## How it works
