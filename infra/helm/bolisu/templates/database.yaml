@@ -20,6 +20,9 @@ spec:
       # The pooler drops per-connection settings, so the limit lives on the role.
       postInitSQL: ["alter role bolisu set statement_timeout = '5s'"]
   {{- if $db.backup.destination }}
+  serviceAccountTemplate:
+    metadata:
+      annotations: { iam.gke.io/gcp-service-account: {{ $db.backup.identity }} }
   backup:
     retentionPolicy: {{ $db.backup.retention }}
     barmanObjectStore:
