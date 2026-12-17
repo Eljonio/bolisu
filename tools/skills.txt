@@ -1,0 +1,10 @@
+garrytan/gstack d1f628eba4d3cbc6273e24bc1a48464267e89b0d office-hours
+garrytan/gstack d1f628eba4d3cbc6273e24bc1a48464267e89b0d plan-ceo-review
+garrytan/gstack d1f628eba4d3cbc6273e24bc1a48464267e89b0d plan-design-review
+garrytan/gstack d1f628eba4d3cbc6273e24bc1a48464267e89b0d plan-eng-review
+trailofbits/skills c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5 plugins/agentic-actions-auditor/skills/agentic-actions-auditor
+addyosmani/agent-skills 57d90c8b288b6d87787e6451f24af6e095ef4488 skills/security-and-hardening
+addyosmani/agent-skills 57d90c8b288b6d87787e6451f24af6e095ef4488 skills/shipping-and-launch
+obra/superpowers 522986dabe61efd8bee711a6ffe30df679cf6195 skills/verification-before-completion
+hashicorp/agent-skills 5e30fa5c867ba6777c37e4206babfd08049c396f plugins/terraform/skills/terraform-style-guide
+grafana/skills 8fb72a527961f05e708f53d2a0500709e12d7970 skills/grafana-k6/k6-browser-test

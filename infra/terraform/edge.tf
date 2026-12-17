@@ -123,8 +123,3 @@ resource "kubernetes_deployment_v1" "tunnel" {
     }
   }
 }
-
-output "name_servers" {
-  description = "Enter these at the domain registrar"
-  value       = cloudflare_zone.main.name_servers
-}

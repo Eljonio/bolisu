@@ -1,7 +1,7 @@
 import type { components } from "@bolisu/contract";
 import type { Config } from "./config.ts";
 import { ApiError } from "./errors.ts";
-import { resilientClient } from "./resilient.ts";
+import { geminiClient } from "./gemini.ts";
 
 type Currency = components["schemas"]["Currency"];
 export type ReceiptDraft = { title: string; amount: number; currency: Currency | null };
@@ -65,46 +65,16 @@ export function toDraft(text: string): ReceiptDraft {
   };
 }
 
-type Interaction = { steps?: { type: string; content?: { type: string; text?: string }[] }[] };
-
 export function geminiReader(config: NonNullable<Config["gemini"]>): ReceiptReader {
-  const call = resilientClient({
-    name: "Gemini",
-    timeoutMs: 12_000,
-    attempts: 3,
-    backoffMs: 400,
-    breakAfter: 5,
-    breakMs: 30_000,
-  });
-  return async (jpeg) => {
-    const response = await call(`${config.url}/v1beta/interactions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-goog-api-key": config.apiKey,
-        "api-revision": "2026-05-20",
-      },
-      body: JSON.stringify({
-        model: config.model,
-        // The photo is not kept on the provider's side after the answer.
-        store: false,
-        input: [
+  const ask = geminiClient(config);
+  return async (jpeg) =>
+    toDraft(
+      await ask(
+        [
           { type: "text", text: PROMPT },
           { type: "image", data: jpeg.toString("base64"), mime_type: "image/jpeg" },
         ],
-        response_format: { type: "text", mime_type: "application/json", schema: SCHEMA },
-      }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new ApiError(503, "provider_unavailable", `Gemini refused with ${response.status}`);
-    }
-    const { steps = [] } = (await response.json()) as Interaction;
-    const text = steps
-      .filter((step) => step.type === "model_output")
-      .flatMap((step) => step.content ?? [])
-      .map((part) => part.text ?? "")
-      .join("");
-    return toDraft(text);
-  };
+        SCHEMA,
+      ),
+    );
 }
