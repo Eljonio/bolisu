@@ -1,0 +1,184 @@
+import { readFile } from "node:fs/promises";
+import type { operations } from "@bolisu/contract";
+import cookie from "@fastify/cookie";
+import rateLimit from "@fastify/rate-limit";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import openapiGlue from "fastify-openapi-glue";
+import { parse } from "yaml";
+import type { Config } from "./config.ts";
+import { ApiError } from "./errors.ts";
+import type { Store } from "./store.ts";
+
+const SPEC = new URL("../../../docs/specs/openapi.yaml", import.meta.url);
+const SESSION_COOKIE = "bolisu_session";
+const VISITOR_COOKIE = "bolisu_visitor";
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+declare module "fastify" {
+  interface FastifyRequest {
+    userId: string;
+    userName: string;
+  }
+}
+
+type Body<K extends keyof operations> = operations[K] extends {
+  requestBody: { content: { "application/json": infer B } };
+}
+  ? B
+  : never;
+type Params = { groupId: string; entryId: string; token: string };
+
+export async function buildApp(config: Config, store: Store) {
+  const app = Fastify({
+    logger: {
+      level: process.env.LOG_LEVEL ?? "info",
+      redact: ["req.headers.cookie", "req.headers.authorization"],
+    },
+    trustProxy: true,
+    bodyLimit: 64 * 1024,
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: "array" } },
+  });
+  const secure = config.publicUrl.startsWith("https://");
+  const origin = new URL(config.publicUrl).origin;
+
+  app.decorateRequest("userId", "");
+  app.decorateRequest("userName", "");
+  await app.register(cookie);
+  await app.register(rateLimit, { max: config.rateLimitPerMinute, timeWindow: "1 minute" });
+
+  /** Browsers always send Origin on cross-site writes, so a foreign one is a forged request. */
+  app.addHook("onRequest", async (request) => {
+    const sent = request.headers.origin;
+    if (request.method !== "GET" && request.method !== "HEAD" && sent && sent !== origin) {
+      throw new ApiError(403, "bad_origin", "request came from another site");
+    }
+  });
+
+  app.setErrorHandler(
+    (error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
+      if (error instanceof ApiError) {
+        return reply.code(error.status).send({ code: error.code, message: error.message });
+      }
+      if (error.validation) {
+        return reply.code(400).send({ code: "invalid_request", message: error.message });
+      }
+      const status = error.statusCode ?? 500;
+      if (status < 500)
+        return reply.code(status).send({ code: "rejected", message: error.message });
+      request.log.error({ err: error }, "request failed");
+      return reply.code(500).send({ code: "internal", message: "something went wrong" });
+    },
+  );
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({ code: "not_found", message: "no such route" }),
+  );
+
+  const params = (request: FastifyRequest) => request.params as Params;
+  const key = (request: FastifyRequest) => request.headers["idempotency-key"] as string;
+
+  const serviceHandlers = {
+    async createSession(request: FastifyRequest, reply: FastifyReply) {
+      const { name } = request.body as Body<"createSession">;
+      const visitor = request.cookies[VISITOR_COOKIE];
+      const { user, secret } = await store.createSession(
+        name,
+        visitor && UUID.test(visitor) ? visitor : null,
+      );
+      reply.setCookie(SESSION_COOKIE, secret, {
+        path: "/",
+        httpOnly: true,
+        sameSite: "lax",
+        secure,
+        maxAge: config.sessionDays * 86_400,
+      });
+      return reply.code(201).send(user);
+    },
+    async deleteSession(request: FastifyRequest, reply: FastifyReply) {
+      await store.deleteSession(request.cookies[SESSION_COOKIE] ?? "");
+      return reply.clearCookie(SESSION_COOKIE, { path: "/" }).code(204).send();
+    },
+    async getMe(request: FastifyRequest) {
+      return { id: request.userId, name: request.userName };
+    },
+    async listGroups(request: FastifyRequest) {
+      await store.markActive(request.userId);
+      return { groups: await store.listGroups(request.userId) };
+    },
+    async createGroup(request: FastifyRequest, reply: FastifyReply) {
+      const { name, currency } = request.body as Body<"createGroup">;
+      return reply.code(201).send(await store.createGroup(request.userId, name, currency));
+    },
+    async getGroup(request: FastifyRequest) {
+      await store.markActive(request.userId);
+      return store.getGroup(request.userId, params(request).groupId);
+    },
+    async listEntries(request: FastifyRequest) {
+      const { before, limit } = request.query as { before?: number; limit: number };
+      return store.listEntries(request.userId, params(request).groupId, before ?? null, limit);
+    },
+    async createExpense(request: FastifyRequest, reply: FastifyReply) {
+      const body = request.body as Body<"createExpense">;
+      const { groupId } = params(request);
+      return reply
+        .code(201)
+        .send(await store.createExpense(request.userId, groupId, key(request), body));
+    },
+    async createSettlement(request: FastifyRequest, reply: FastifyReply) {
+      const body = request.body as Body<"createSettlement">;
+      const { groupId } = params(request);
+      return reply
+        .code(201)
+        .send(await store.createSettlement(request.userId, groupId, key(request), body));
+    },
+    async reverseEntry(request: FastifyRequest, reply: FastifyReply) {
+      const { groupId, entryId } = params(request);
+      return reply.code(201).send(await store.reverseEntry(request.userId, groupId, entryId));
+    },
+    async getInvite(request: FastifyRequest) {
+      return store.getInvite(params(request).token);
+    },
+    async joinGroup(request: FastifyRequest) {
+      return store.joinGroup(request.userId, params(request).token);
+    },
+    async sendFeedback(request: FastifyRequest, reply: FastifyReply) {
+      const { message, score } = request.body as Body<"sendFeedback">;
+      await store.addFeedback(request.userId, message, score ?? null);
+      return reply.code(204).send();
+    },
+    async recordVisit(request: FastifyRequest, reply: FastifyReply) {
+      const { visitorId, source, campaign } = request.body as Body<"recordVisit">;
+      await store.recordVisit(visitorId, source ?? null, campaign ?? null);
+      reply.setCookie(VISITOR_COOKIE, visitorId, {
+        path: "/",
+        httpOnly: true,
+        sameSite: "lax",
+        secure,
+        maxAge: 30 * 86_400,
+      });
+      return reply.code(204).send();
+    },
+  };
+
+  const securityHandlers = {
+    async session(request: FastifyRequest) {
+      const secret = request.cookies[SESSION_COOKIE];
+      const user = secret ? await store.userBySession(secret) : null;
+      if (!user) throw new ApiError(401, "signed_out", "sign in first");
+      request.userId = user.id;
+      request.userName = user.name;
+    },
+  };
+
+  await app.register(openapiGlue, {
+    specification: parse(await readFile(SPEC, "utf8")),
+    serviceHandlers,
+    securityHandlers,
+  });
+
+  app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
+  app.get("/readyz", { config: { rateLimit: false } }, async () => {
+    await store.ping();
+    return { ok: true };
+  });
+  return app;
+}
