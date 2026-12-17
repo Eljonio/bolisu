@@ -2,27 +2,58 @@
 
 Shared expenses for flatmates and trips in Kazakhstan. Members add what they paid, Bolisu keeps one running ledger and shows the fewest transfers that settle it.
 
-Status: in development. Live links will be added here after the first deployment.
+```mermaid
+flowchart LR
+  P[Phone or Telegram] --> E[Cloudflare: HTTPS] --> T[Traefik]
+  T --> W[React page]
+  T --> A[API] --> B[PgBouncer] --> D[(PostgreSQL)]
+  A --> G[Gemini: receipt photos]
+  A -.-> O[OpenTelemetry, Grafana]
+```
+
+## Status, 2026-12-17
+
+| Area           | Works                                                                | Missing                                        |
+| -------------- | -------------------------------------------------------------------- | ---------------------------------------------- |
+| Product        | Groups, invites, expenses, undo, settlement, history, interview form | **Public address, interviews, users**          |
+| Integrations   | Gemini and Telegram against local fakes                              | Live keys, Google sign-in                      |
+| Agents         | Orchestrator, phone bot and on-call, tested with fakes               | A live run, so no logs and no cost per feature |
+| Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop             | A run against the server                       |
+| Infrastructure | Helm charts, alerts, backups and drills on a local cluster           | Server, `.kz` domain, TLS grade                |
+
+There are no live links yet: the domain and the server are pending.
 
 ## Quickstart
 
-Requires Node.js 24 or newer.
+Requires Node.js 24 and Docker.
 
 ```sh
 npm ci
-npm run check
+docker compose up --build   # the whole application
+npm run check               # lint, types, tests. Needs PostgreSQL, see AGENTS.md
 ```
 
 ## How it works
 
 Entries never change, balances are always computed from them, and the API contract comes before the code. Diagrams: [architecture](docs/specs/ARCHITECTURE.md), [data model](docs/specs/DATA_MODEL.md). Scope and proof for each requirement: [PRD](docs/specs/PRD.md).
 
+## Where to look
+
+| Question                     | Document                                                                                                                                                               |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Is there demand?             | [Pain mining](docs/product/pain-mining.md), [office hours](docs/product/office-hours.md), [unit economics](docs/product/unit-economics.md)                             |
+| How do agents work here?     | [Orchestrator](docs/agents/ORCHESTRATOR.md), [skills](docs/agents/SKILLS_INVENTORY.md), [AGENTS.md](AGENTS.md)                                                         |
+| What does it carry?          | [Load test report](docs/load-testing/REPORT.md)                                                                                                                        |
+| What happens when it breaks? | [Runbooks](docs/infra/RUNBOOKS.md), [game day](docs/infra/game-day.md), [postmortem](docs/infra/postmortem-01.md), [restore drill](docs/infra/backup-restore-drill.md) |
+| What does it cost?           | [FinOps](docs/infra/finops.md)                                                                                                                                         |
+| Slides                       | [Final presentation](presentation/final_presentation.pdf)                                                                                                              |
+
 ## Layout
 
-| Path              | Contents                                              |
-| ----------------- | ----------------------------------------------------- |
-| `packages/ledger` | Double-entry ledger, split rules, debt simplification |
-| `apps`            | API and web app                                       |
-| `.claude/skills`  | Our own agent skills: ledger review, contract drift   |
-| `docs`            | Product, specs, agents, load testing, infrastructure  |
-| `infra`           | Terraform and Helm                                    |
+| Path              | Contents                                                             |
+| ----------------- | -------------------------------------------------------------------- |
+| `packages/ledger` | Double-entry ledger, split rules, debt simplification                |
+| `apps`            | API and web app                                                      |
+| `.claude/skills`  | Our own agent skills: ledger review, contract drift, incident triage |
+| `docs`            | Product, specs, agents, load testing, infrastructure                 |
+| `infra`           | Terraform and Helm                                                   |
