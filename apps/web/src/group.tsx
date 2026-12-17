@@ -1,28 +1,23 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useLocation } from "wouter";
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation } from "wouter";
 import { client, type Schemas, unwrap, useFeatures } from "./api.ts";
-import { Assistant } from "./assistant.tsx";
-import { CURRENCIES, type Currency, formatMoney, parseAmount } from "./money.ts";
+import { AssistantLine, type useAssistant as UseAssistant, useAssistant } from "./assistant.tsx";
+import { IconBack, IconCamera, IconMore, IconPlus, IconSend } from "./icons.tsx";
+import { CURRENCIES, type Currency, formatMoney, parseAmount, plural } from "./money.ts";
 import { type ExpenseDraft, nameOf } from "./people.ts";
 import { ReceiptPhoto } from "./receipt.tsx";
+import { Sheet } from "./sheet.tsx";
 import { Arrow, Failure, Field, Shell } from "./ui.tsx";
 
 type Group = Schemas["GroupDetail"];
 type Entry = Schemas["Entry"];
-
-/** Whole amounts are shown without cents, so "2000" stays "2000" in the form. */
-const forForm = (amount: number) =>
-  amount % 100 === 0 ? String(amount / 100) : (amount / 100).toFixed(2).replace(".", ",");
-
-/**
- * Reads who shared an equal split back from its postings: everyone who owes, and the payer when
- * the payer kept a share.
- */
-const sharersOf = (entry: Entry) =>
-  entry.postings
-    .filter((p) => p.amount < 0 || (p.memberId === entry.payerId && p.amount < entry.amount))
-    .map((p) => p.memberId);
+type Assistant = ReturnType<typeof UseAssistant>;
+type Panel =
+  | { kind: "expense"; draft: ExpenseDraft | null }
+  | { kind: "settle" }
+  | { kind: "entry"; entry: Entry }
+  | { kind: "group" };
 
 /** Keeps one key until the write succeeds, so a retry after a lost reply is not a second expense. */
 function useIdempotencyKey() {
@@ -40,30 +35,94 @@ function useRefresh(groupId: string) {
   return () => cache.invalidateQueries({ queryKey: ["group", groupId] });
 }
 
-function InviteLink({ group }: { group: Group }) {
-  const [copied, setCopied] = useState(false);
-  const url = `${location.origin}/i/${group.inviteToken}`;
-  const share = async () => {
-    if (navigator.share) {
-      await navigator.share({ title: `Группа «${group.name}»`, url }).catch(() => {});
-      return;
-    }
-    await navigator.clipboard.writeText(url);
-    setCopied(true);
+/** Whole amounts are shown without cents, so "2000" stays "2000" in the form. */
+const forForm = (amount: number) =>
+  amount % 100 === 0 ? String(amount / 100) : (amount / 100).toFixed(2).replace(".", ",");
+
+/**
+ * Reads who shared an equal split back from its postings: everyone who owes, and the payer when
+ * the payer kept a share.
+ */
+const sharersOf = (entry: Entry) =>
+  entry.postings
+    .filter((p) => p.amount < 0 || (p.memberId === entry.payerId && p.amount < entry.amount))
+    .map((p) => p.memberId);
+
+/** Without the assistant, "продукты 12 000" still opens the form with the title and the sum. */
+function quickDraft(group: Group, text: string): ExpenseDraft {
+  const found = /\d[\d\s]*(?:[.,]\d{1,2})?/.exec(text);
+  const amount = found ? parseAmount(found[0]) : null;
+  const title = (found ? text.replace(found[0], " ") : text).replace(/\s+/g, " ").trim();
+  return {
+    title: title.slice(0, 80),
+    amount: amount ?? 0,
+    currency: group.currency,
+    payerId: group.myMemberId,
+    memberIds: group.members.map((m) => m.id),
   };
+}
+
+const money = (amount: number, currency: Currency) => formatMoney(amount, currency);
+const myBalance = (group: Group, currency: Group["currencies"][number]) =>
+  currency.balances.find((b) => b.memberId === group.myMemberId)?.amount ?? 0;
+
+function Header({
+  group,
+  onMenu,
+  onSettle,
+}: {
+  group: Group;
+  onMenu: () => void;
+  onSettle: () => void;
+}) {
+  const open = group.currencies.filter((c) => c.transfers.length > 0);
   return (
-    <section className="panel stack">
-      <h2>{group.members.length === 1 ? "Позовите остальных" : "Пригласить ещё"}</h2>
-      <p>Отправьте ссылку в чат. Регистрация не нужна, достаточно имени.</p>
-      <output className="link">{url}</output>
-      <button type="button" onClick={share}>
-        {copied ? "Ссылка скопирована" : "Отправить ссылку"}
-      </button>
-    </section>
+    <header className="appbar">
+      <div className="bar">
+        <Link href="/" className="icon-button" aria-label="Все группы">
+          <IconBack />
+        </Link>
+        <div className="title">
+          <h1>{group.name}</h1>
+          <span>{plural(group.members.length, "участник", "участника", "участников")}</span>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Настройки группы"
+          onClick={onMenu}
+        >
+          <IconMore />
+        </button>
+      </div>
+      <div className="summary">
+        {open.length === 0 ? (
+          <h2>Долгов нет</h2>
+        ) : (
+          <>
+            <div>
+              {open.map((c) => {
+                const mine = myBalance(group, c);
+                return (
+                  <h2 key={c.currency} className={mine < 0 ? "owes" : mine > 0 ? "owed" : ""}>
+                    {mine === 0
+                      ? "Вы в расчёте"
+                      : `${mine > 0 ? "Вам должны" : "Вы должны"} ${money(Math.abs(mine), c.currency)}`}
+                  </h2>
+                );
+              })}
+            </div>
+            <button type="button" className="primary compact" onClick={onSettle}>
+              Рассчитаться
+            </button>
+          </>
+        )}
+      </div>
+    </header>
   );
 }
 
-function Debts({ group }: { group: Group }) {
+function Settle({ group, onDone }: { group: Group; onDone: () => void }) {
   const refresh = useRefresh(group.id);
   const key = useIdempotencyKey();
   const settle = useMutation({
@@ -74,39 +133,28 @@ function Debts({ group }: { group: Group }) {
           body,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: async () => {
       key.renew();
-      return refresh();
+      await refresh();
+      onDone();
     },
   });
-  const open = group.currencies.filter((c) => c.transfers.length > 0);
-  if (open.length === 0) {
-    return (
-      <section className="panel stack">
-        <h2>Долгов нет</h2>
-        <p>Добавьте первый общий расход, и здесь появится, кто кому должен.</p>
-      </section>
-    );
-  }
+  const mineFirst = (t: { from: string; to: string }) =>
+    t.from === group.myMemberId || t.to === group.myMemberId ? 0 : 1;
   return (
-    <section className="panel stack">
-      <h2>Как рассчитаться</h2>
-      {open.map((c) => {
-        const mine = c.balances.find((b) => b.memberId === group.myMemberId)?.amount ?? 0;
-        return (
-          <div key={c.currency} className="stack">
-            <p className={mine < 0 ? "total owes" : "total"}>
-              {mine === 0
-                ? "Вы в расчёте"
-                : `${mine > 0 ? "Вам должны" : "Вы должны"} ${formatMoney(Math.abs(mine), c.currency)}`}
-            </p>
-            <ul className="transfers">
-              {c.transfers.map((t) => (
+    <div className="stack">
+      {group.currencies
+        .filter((c) => c.transfers.length > 0)
+        .map((c) => (
+          <ul key={c.currency} className="transfers">
+            {[...c.transfers]
+              .sort((a, b) => mineFirst(a) - mineFirst(b))
+              .map((t) => (
                 <li key={`${t.from}-${t.to}`}>
                   <span className="route">
                     {nameOf(group, t.from)} <Arrow /> {nameOf(group, t.to)}
                   </span>
-                  <strong>{formatMoney(t.amount, c.currency)}</strong>
+                  <strong>{money(t.amount, c.currency)}</strong>
                   <button
                     type="button"
                     disabled={settle.isPending}
@@ -123,18 +171,277 @@ function Debts({ group }: { group: Group }) {
                   </button>
                 </li>
               ))}
-            </ul>
-          </div>
-        );
-      })}
+          </ul>
+        ))}
+      <p className="hint">
+        Это наименьшее число переводов. Нажмите «Переведено», когда деньги ушли, и это увидят все.
+      </p>
       <Failure error={settle.error} />
-    </section>
+    </div>
   );
 }
 
-type ExpenseBody = Schemas["ExpenseInput"];
+function InviteLink({ group }: { group: Group }) {
+  const [copied, setCopied] = useState(false);
+  const url = `${location.origin}/i/${group.inviteToken}`;
+  const share = async () => {
+    if (navigator.share) {
+      await navigator.share({ title: `Группа «${group.name}»`, url }).catch(() => {});
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+  };
+  return (
+    <>
+      <output className="link">{url}</output>
+      <button type="button" className="primary" onClick={share}>
+        {copied ? "Ссылка скопирована" : "Отправить ссылку"}
+      </button>
+    </>
+  );
+}
 
-function AddExpense({
+function dayOf(iso: string): string {
+  const day = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (day.toDateString() === today.toDateString()) return "Сегодня";
+  if (day.toDateString() === yesterday.toDateString()) return "Вчера";
+  return day.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+}
+
+function EntryItem({
+  group,
+  entry,
+  oldVersion,
+  onOpen,
+}: {
+  group: Group;
+  entry: Entry;
+  oldVersion: boolean;
+  onOpen: (entry: Entry) => void;
+}) {
+  const time = new Date(entry.createdAt).toLocaleTimeString("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (entry.kind === "reversal") {
+    const what = entry.title === "settlement" ? "перевод" : entry.title;
+    return <li className="system">Отмена: {what}</li>;
+  }
+  if (entry.kind === "settlement") {
+    const receiver = entry.postings.find((p) => p.amount < 0)?.memberId ?? "";
+    return (
+      <li className={entry.reversed ? "system undone" : "system"}>
+        <button type="button" onClick={() => onOpen(entry)}>
+          Перевод: {nameOf(group, entry.payerId)} → {nameOf(group, receiver)} ·{" "}
+          {money(entry.amount, entry.currency)}
+        </button>
+      </li>
+    );
+  }
+  const paidByMe = entry.payerId === group.myMemberId;
+  const share = entry.postings.find((p) => p.memberId === group.myMemberId)?.amount ?? 0;
+  const status = oldVersion ? "Старая версия · " : entry.reversed ? "Отменено · " : "";
+  const effect =
+    entry.reversed || share === 0
+      ? ""
+      : share > 0
+        ? ` · вам вернут ${money(share, entry.currency)}`
+        : ` · ваша доля ${money(-share, entry.currency)}`;
+  const classes = ["entry", paidByMe && "mine", entry.reversed && "undone"].filter(Boolean);
+  return (
+    <li className={classes.join(" ")}>
+      <button type="button" onClick={() => onOpen(entry)}>
+        <span className="what">
+          <strong>{entry.title}</strong>
+          <span className="sum">{money(entry.amount, entry.currency)}</span>
+        </span>
+        <span className="meta">
+          {status}
+          {entry.editOf && "изменено · "}
+          {paidByMe ? "Оплата: вы" : `Оплата: ${nameOf(group, entry.payerId)}`}
+          {effect}
+        </span>
+        <time dateTime={entry.createdAt}>{time}</time>
+      </button>
+    </li>
+  );
+}
+
+function Feed({
+  group,
+  assistant,
+  onOpen,
+  onEdit,
+}: {
+  group: Group;
+  assistant: Assistant;
+  onOpen: (entry: Entry) => void;
+  onEdit: (draft: ExpenseDraft) => void;
+}) {
+  const entries = useInfiniteQuery({
+    queryKey: ["group", group.id, "entries"],
+    initialPageParam: undefined as number | undefined,
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        client.GET("/v1/groups/{groupId}/entries", {
+          params: {
+            path: { groupId: group.id },
+            query: pageParam === undefined ? {} : { before: pageParam },
+          },
+        }),
+      ),
+    getNextPageParam: (page) => page.nextBefore ?? undefined,
+  });
+  const loaded = entries.data?.pages.flatMap((page) => page.entries) ?? [];
+  // An edit shows the new version and the crossed-out old one, without its reversal.
+  const edited = new Set(loaded.flatMap((entry) => (entry.editOf ? [entry.editOf] : [])));
+  const shown = loaded
+    .filter((e) => !(e.kind === "reversal" && edited.has(e.reversesId ?? "")))
+    .reverse();
+  const end = useRef<HTMLDivElement>(null);
+  // Like a chat: the newest item sits above the input and comes into view when it changes.
+  const newest = assistant.lines.at(-1)?.id ?? shown.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (newest) end.current?.scrollIntoView({ block: "end" });
+  }, [newest]);
+
+  const items: React.ReactNode[] = [];
+  let day = "";
+  for (const entry of shown) {
+    const label = dayOf(entry.createdAt);
+    if (label !== day) {
+      day = label;
+      items.push(
+        <li key={`day-${label}`} className="day">
+          {label}
+        </li>,
+      );
+    }
+    items.push(
+      <EntryItem
+        key={entry.id}
+        group={group}
+        entry={entry}
+        oldVersion={edited.has(entry.id)}
+        onOpen={onOpen}
+      />,
+    );
+  }
+  return (
+    <main className="feed-area">
+      {group.members.length === 1 && (
+        <section className="panel stack invite">
+          <h2>Позовите остальных</h2>
+          <p>Отправьте ссылку в общий чат. Регистрация не нужна, достаточно имени.</p>
+          <InviteLink group={group} />
+        </section>
+      )}
+      {entries.hasNextPage && (
+        <button type="button" className="quiet older" onClick={() => entries.fetchNextPage()}>
+          Показать раньше
+        </button>
+      )}
+      <ol className="feed">
+        {items}
+        {assistant.lines.map((line) => (
+          <AssistantLine
+            key={line.id}
+            line={line}
+            group={group}
+            onSave={assistant.save}
+            onEdit={onEdit}
+          />
+        ))}
+      </ol>
+      {!entries.isPending && shown.length === 0 && assistant.lines.length === 0 && (
+        <div className="empty">
+          <p>
+            <strong>Здесь будут общие траты.</strong>
+          </p>
+          <p>
+            {assistant.on
+              ? "Напишите внизу, например «продукты 12 000» или «такси 2000, я и Бек», или сфотографируйте чек. Сообщения и фото читает Google Gemini, мы их не храним."
+              : "Нажмите плюс внизу или напишите, например, «продукты 12 000»."}
+          </p>
+        </div>
+      )}
+      <div ref={end} />
+    </main>
+  );
+}
+
+function Composer({
+  group,
+  assistant,
+  onForm,
+}: {
+  group: Group;
+  assistant: Assistant;
+  onForm: (draft: ExpenseDraft | null) => void;
+}) {
+  const [text, setText] = useState("");
+  const send = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const message = text.trim();
+    if (!message) return;
+    if (assistant.on) void assistant.ask(message);
+    else onForm(quickDraft(group, message));
+    setText("");
+  };
+  return (
+    <form className="composer" onSubmit={send}>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Добавить расход вручную"
+        onClick={() => onForm(null)}
+      >
+        <IconPlus />
+      </button>
+      {assistant.on && (
+        <label className="icon-button file">
+          <input
+            type="file"
+            accept="image/*"
+            aria-label="Сфотографировать чек"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void assistant.photo(file, text.trim());
+              setText("");
+            }}
+          />
+          <IconCamera />
+        </label>
+      )}
+      <input
+        name="message"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        maxLength={500}
+        autoComplete="off"
+        enterKeyHint="send"
+        placeholder={assistant.on ? "такси 2000, я и Бек" : "продукты 12 000"}
+        aria-label="Сообщение помощнику"
+      />
+      <button
+        type="submit"
+        className="icon-button send"
+        aria-label="Отправить"
+        disabled={!text.trim()}
+      >
+        <IconSend />
+      </button>
+    </form>
+  );
+}
+
+function ExpenseForm({
   group,
   draft,
   onDone,
@@ -147,8 +454,8 @@ function AddExpense({
   const key = useIdempotencyKey();
   const [problem, setProblem] = useState<Error | null>(null);
   const editing = draft?.entryId;
-  const add = useMutation({
-    mutationFn: (body: ExpenseBody) =>
+  const save = useMutation({
+    mutationFn: (body: Schemas["ExpenseInput"]) =>
       editing
         ? unwrap(
             client.PUT("/v1/groups/{groupId}/entries/{entryId}", {
@@ -169,20 +476,15 @@ function AddExpense({
     if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
       field.value = value;
   };
-  // The form is built again for each draft, so the draft only has to come into view.
-  useEffect(() => {
-    if (draft) form.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [draft]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const element = event.currentTarget;
-    const data = new FormData(element);
+    const data = new FormData(event.currentTarget);
     const amount = parseAmount(String(data.get("amount")));
     const members = data.getAll("member").map(String);
     if (amount === null) return setProblem(new Error("Введите сумму числом, например 12 500"));
     if (members.length === 0) return setProblem(new Error("Отметьте, на кого делим"));
     setProblem(null);
-    add.mutate(
+    save.mutate(
       {
         title: String(data.get("title")),
         amount,
@@ -191,28 +493,28 @@ function AddExpense({
         shares: members.map((memberId) => ({ memberId, weight: 1 })),
       },
       {
-        onSuccess: () => {
+        onSuccess: async () => {
           key.renew();
-          element.reset();
+          await refresh();
           onDone();
-          return refresh();
         },
       },
     );
   };
   return (
-    <form ref={form} className="panel stack" onSubmit={submit} onChange={key.renew}>
-      <h2>{editing ? "Изменить расход" : "Добавить расход"}</h2>
-      {editing && <p>Старая запись останется в истории зачёркнутой.</p>}
-      <ReceiptPhoto
-        groupId={group.id}
-        onDraft={(draft) => {
-          key.renew();
-          fill("title", draft.title);
-          fill("amount", (draft.amount / 100).toFixed(2).replace(".", ","));
-          if (draft.currency) fill("currency", draft.currency);
-        }}
-      />
+    <form ref={form} className="stack" onSubmit={submit} onChange={key.renew}>
+      {editing && <p className="hint">Старая запись останется в ленте зачёркнутой.</p>}
+      {!editing && (
+        <ReceiptPhoto
+          groupId={group.id}
+          onDraft={(read) => {
+            key.renew();
+            fill("title", read.title);
+            fill("amount", (read.amount / 100).toFixed(2).replace(".", ","));
+            if (read.currency) fill("currency", read.currency);
+          }}
+        />
+      )}
       <Field label="За что">
         <input
           name="title"
@@ -229,7 +531,8 @@ function AddExpense({
             required
             inputMode="decimal"
             autoComplete="off"
-            defaultValue={draft ? forForm(draft.amount) : undefined}
+            placeholder="12 000"
+            defaultValue={draft && draft.amount > 0 ? forForm(draft.amount) : undefined}
           />
         </Field>
         <Field label="Валюта">
@@ -265,150 +568,125 @@ function AddExpense({
           </label>
         ))}
       </fieldset>
-      <Failure error={problem ?? add.error} />
-      <button type="submit" className="primary" disabled={add.isPending}>
+      <Failure error={problem ?? save.error} />
+      <button type="submit" className="primary" disabled={save.isPending}>
         {editing ? "Сохранить" : "Добавить"}
       </button>
-      {draft && (
-        <button type="button" onClick={onDone}>
-          {editing ? "Не менять" : "Очистить"}
-        </button>
-      )}
     </form>
   );
 }
 
-function ConnectTelegram({ groupId }: { groupId: string }) {
-  const features = useFeatures();
-  const link = useMutation({
-    mutationFn: () =>
-      unwrap(client.POST("/v1/groups/{groupId}/telegram-link", { params: { path: { groupId } } })),
-  });
-  if (!features.data?.telegram) return null;
-  return (
-    <section className="panel stack">
-      <h2>Расходы из Telegram</h2>
-      <p>Напишите боту «продукты 12 000», и он добавит расход в эту группу.</p>
-      {link.data ? (
-        <a className="button" href={link.data.url} target="_blank" rel="noreferrer">
-          Открыть бота
-        </a>
-      ) : (
-        <button type="button" disabled={link.isPending} onClick={() => link.mutate()}>
-          Подключить Telegram
-        </button>
-      )}
-      <Failure error={link.error} />
-    </section>
-  );
-}
-
-function describe(group: Group, entry: Entry): string {
-  const payer = nameOf(group, entry.payerId);
-  if (entry.kind === "reversal")
-    return `Отмена: ${entry.title === "settlement" ? "перевод" : entry.title}`;
-  if (entry.kind === "settlement") {
-    const receiver = entry.postings.find((p) => p.amount < 0)?.memberId ?? "";
-    return `Перевод: ${payer} → ${nameOf(group, receiver)}`;
-  }
-  return entry.title;
-}
-
-function History({ group, onEdit }: { group: Group; onEdit: (draft: ExpenseDraft) => void }) {
+function EntryDetails({
+  group,
+  entry,
+  onEdit,
+  onDone,
+}: {
+  group: Group;
+  entry: Entry;
+  onEdit: (draft: ExpenseDraft) => void;
+  onDone: () => void;
+}) {
   const refresh = useRefresh(group.id);
-  const entries = useInfiniteQuery({
-    queryKey: ["group", group.id, "entries"],
-    initialPageParam: undefined as number | undefined,
-    queryFn: ({ pageParam }) =>
-      unwrap(
-        client.GET("/v1/groups/{groupId}/entries", {
-          params: {
-            path: { groupId: group.id },
-            query: pageParam === undefined ? {} : { before: pageParam },
-          },
-        }),
-      ),
-    getNextPageParam: (page) => page.nextBefore ?? undefined,
-  });
+  const [sure, setSure] = useState(false);
   const undo = useMutation({
-    mutationFn: (entryId: string) =>
+    mutationFn: () =>
       unwrap(
         client.POST("/v1/groups/{groupId}/entries/{entryId}/reversal", {
-          params: { path: { groupId: group.id, entryId } },
+          params: { path: { groupId: group.id, entryId: entry.id } },
         }),
       ),
-    onSettled: refresh,
+    onSuccess: async () => {
+      await refresh();
+      onDone();
+    },
   });
-  const loaded = entries.data?.pages.flatMap((page) => page.entries) ?? [];
-  // An edit is shown as the new version plus the crossed-out old one, without its reversal.
-  const edited = new Set(loaded.flatMap((entry) => (entry.editOf ? [entry.editOf] : [])));
-  const all = loaded.filter((e) => !(e.kind === "reversal" && edited.has(e.reversesId ?? "")));
-  if (all.length === 0) return null;
+  const when = new Date(entry.createdAt).toLocaleString("ru-RU", {
+    day: "numeric",
+    month: "long",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const canEdit = entry.kind === "expense" && !entry.reversed;
+  const canUndo = entry.kind !== "reversal" && !entry.reversed;
   return (
-    <section className="stack">
-      <h2>История</h2>
-      <ul className="history">
-        {all.map((entry) => (
-          <li key={entry.id} className={entry.reversed ? "undone" : undefined}>
-            <div>
-              <strong>{describe(group, entry)}</strong>
-              <span>
-                {edited.has(entry.id) && "Старая версия, "}
-                {entry.editOf && "изменено, "}
-                {entry.kind === "expense" &&
-                  `Оплата: ${entry.payerId === group.myMemberId ? "вы" : nameOf(group, entry.payerId)}, `}
-                {new Date(entry.createdAt).toLocaleDateString("ru-RU", {
-                  day: "numeric",
-                  month: "long",
-                })}
-              </span>
-            </div>
-            <span className="sum">{formatMoney(entry.amount, entry.currency)}</span>
-            {entry.kind !== "reversal" && !entry.reversed && (
-              <span className="actions">
-                {entry.kind === "expense" && (
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={() =>
-                      onEdit({
-                        title: entry.title,
-                        amount: entry.amount,
-                        currency: entry.currency,
-                        payerId: entry.payerId,
-                        memberIds: sharersOf(entry),
-                        entryId: entry.id,
-                      })
-                    }
-                  >
-                    Изменить
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="quiet"
-                  disabled={undo.isPending}
-                  onClick={() => undo.mutate(entry.id)}
-                >
-                  Отменить
-                </button>
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-      <Failure error={undo.error} />
-      {entries.hasNextPage && (
-        <button type="button" onClick={() => entries.fetchNextPage()}>
-          Показать ещё
-        </button>
+    <div className="stack">
+      <p className="big-sum">{money(entry.amount, entry.currency)}</p>
+      <dl className="draft">
+        <dt>Оплата</dt>
+        <dd>{nameOf(group, entry.payerId)}</dd>
+        <dt>Когда</dt>
+        <dd>{when}</dd>
+      </dl>
+      {entry.kind === "expense" && (
+        <section className="stack tight">
+          <h3>Что это меняет</h3>
+          <ul className="shares">
+            {entry.postings.map((p) => (
+              <li key={p.memberId}>
+                <span>{nameOf(group, p.memberId)}</span>
+                <strong className={p.amount > 0 ? "owed" : "owes"}>
+                  {p.amount > 0 ? "вернут " : "доля "}
+                  {money(Math.abs(p.amount), entry.currency)}
+                </strong>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
-    </section>
+      {entry.reversed && <p className="hint">Эту запись уже отменили или изменили.</p>}
+      {sure ? (
+        <section className="stack tight" aria-label="Отменить запись">
+          <p>Отменить эту запись? Долги пересчитаются у всех, а запись останется в ленте.</p>
+          <span className="actions">
+            <button
+              type="button"
+              className="danger"
+              disabled={undo.isPending}
+              onClick={() => undo.mutate()}
+            >
+              Да, отменить
+            </button>
+            <button type="button" onClick={() => setSure(false)}>
+              Нет
+            </button>
+          </span>
+        </section>
+      ) : (
+        <span className="actions">
+          {canEdit && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                onEdit({
+                  title: entry.title,
+                  amount: entry.amount,
+                  currency: entry.currency,
+                  payerId: entry.payerId,
+                  memberIds: sharersOf(entry),
+                  entryId: entry.id,
+                })
+              }
+            >
+              Изменить
+            </button>
+          )}
+          {canUndo && (
+            <button type="button" onClick={() => setSure(true)}>
+              Отменить запись
+            </button>
+          )}
+        </span>
+      )}
+      <Failure error={undo.error} />
+    </div>
   );
 }
 
-function GroupSettings({ group }: { group: Group }) {
+function GroupOptions({ group }: { group: Group }) {
   const cache = useQueryClient();
+  const features = useFeatures();
   const [, navigate] = useLocation();
   const [sure, setSure] = useState(false);
   const path = { params: { path: { groupId: group.id } } };
@@ -425,11 +703,40 @@ function GroupSettings({ group }: { group: Group }) {
       navigate("/", { replace: true });
     },
   });
+  const telegram = useMutation({
+    mutationFn: () => unwrap(client.POST("/v1/groups/{groupId}/telegram-link", path)),
+  });
+  const feedback = useMutation({
+    mutationFn: (message: string) => unwrap(client.POST("/v1/feedback", { body: { message } })),
+  });
   return (
-    <section className="panel stack">
-      <h2>Группа</h2>
+    <div className="stack options">
+      <section className="stack tight">
+        <h3>Пригласить</h3>
+        <p className="hint">
+          {plural(group.members.length, "участник", "участника", "участников")}:{" "}
+          {group.members.map((m) => nameOf(group, m.id)).join(", ")}
+        </p>
+        <InviteLink group={group} />
+      </section>
+      {features.data?.telegram && (
+        <section className="stack tight">
+          <h3>Расходы из Telegram</h3>
+          <p className="hint">Пишете боту «продукты 12 000», и он добавляет расход в эту группу.</p>
+          {telegram.data ? (
+            <a className="button" href={telegram.data.url} target="_blank" rel="noreferrer">
+              Открыть бота
+            </a>
+          ) : (
+            <button type="button" disabled={telegram.isPending} onClick={() => telegram.mutate()}>
+              Подключить Telegram
+            </button>
+          )}
+          <Failure error={telegram.error} />
+        </section>
+      )}
       <form
-        className="stack"
+        className="stack tight"
         onChange={() => rename.reset()}
         onSubmit={(event) => {
           event.preventDefault();
@@ -442,11 +749,31 @@ function GroupSettings({ group }: { group: Group }) {
         <button type="submit" disabled={rename.isPending}>
           {rename.isSuccess ? "Сохранено" : "Переименовать"}
         </button>
+        <Failure error={rename.error} />
       </form>
+      {feedback.isSuccess ? (
+        <p className="hint">Спасибо, прочитаем сегодня.</p>
+      ) : (
+        <form
+          className="stack tight"
+          onSubmit={(event) => {
+            event.preventDefault();
+            feedback.mutate(String(new FormData(event.currentTarget).get("message")));
+          }}
+        >
+          <Field label="Что неудобно или чего не хватает?">
+            <textarea name="message" required minLength={3} maxLength={2000} rows={2} />
+          </Field>
+          <button type="submit" disabled={feedback.isPending}>
+            Отправить отзыв
+          </button>
+          <Failure error={feedback.error} />
+        </form>
+      )}
       {sure ? (
-        <div className="stack" role="alertdialog" aria-label="Удалить группу">
+        <section className="stack tight" aria-label="Удалить группу">
           <p>
-            Группа пропадёт у всех участников: история, долги и ссылка-приглашение. Вернуть её из
+            Группа пропадёт у всех участников: лента, долги и ссылка-приглашение. Вернуть её из
             приложения нельзя.
           </p>
           <span className="actions">
@@ -462,48 +789,37 @@ function GroupSettings({ group }: { group: Group }) {
               Оставить
             </button>
           </span>
-        </div>
+          <Failure error={remove.error} />
+        </section>
       ) : (
         <button type="button" className="quiet warn" onClick={() => setSure(true)}>
           Удалить группу
         </button>
       )}
-      <Failure error={rename.error ?? remove.error} />
-    </section>
+    </div>
   );
 }
 
-function Feedback() {
-  const send = useMutation({
-    mutationFn: (message: string) => unwrap(client.POST("/v1/feedback", { body: { message } })),
-  });
-  if (send.isSuccess) return <p className="panel">Спасибо, прочитаем сегодня.</p>;
-  return (
-    <form
-      className="panel stack"
-      onSubmit={(event) => {
-        event.preventDefault();
-        send.mutate(String(new FormData(event.currentTarget).get("message")));
-      }}
-    >
-      <Field label="Что неудобно или чего не хватает?">
-        <textarea name="message" required minLength={3} maxLength={2000} rows={3} />
-      </Field>
-      <Failure error={send.error} />
-      <button type="submit" disabled={send.isPending}>
-        Отправить отзыв
-      </button>
-    </form>
-  );
+function Toast({ text, onGone }: { text: string | null; onGone: (text: null) => void }) {
+  useEffect(() => {
+    if (!text) return;
+    const timer = setTimeout(() => onGone(null), 3500);
+    return () => clearTimeout(timer);
+  }, [text, onGone]);
+  return text ? (
+    <p className="toast" role="status">
+      {text}
+    </p>
+  ) : null;
 }
 
 export function GroupPage({ id }: { id: string }) {
-  const [draft, setDraft] = useState<ExpenseDraft | null>(null);
-  // Each draft builds the form again with the draft as its starting values and a new key.
-  const [round, setRound] = useState(0);
-  const prepare = (next: ExpenseDraft | null) => {
-    setDraft(next);
-    setRound((n) => n + 1);
+  const [panel, showPanel] = useState<Panel | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A sheet covers the page, so an old notice should not wait behind it.
+  const setPanel = (next: Panel | null) => {
+    if (next) setNotice(null);
+    showPanel(next);
   };
   const group = useQuery({
     queryKey: ["group", id],
@@ -511,42 +827,76 @@ export function GroupPage({ id }: { id: string }) {
       unwrap(client.GET("/v1/groups/{groupId}", { params: { path: { groupId: id } } })),
     refetchInterval: 15_000,
   });
-  if (group.isPending) return <Shell>{null}</Shell>;
+  const assistant = useAssistant(id, (draft) =>
+    setNotice(`Добавлено: ${draft.title}, ${money(draft.amount, draft.currency)}`),
+  );
+  const close = () => setPanel(null);
+  const openForm = (draft: ExpenseDraft | null) => setPanel({ kind: "expense", draft });
+
+  if (group.isPending) return <div className="app" />;
   if (!group.data) {
     return (
       <Shell>
         <h1>Группа не открылась</h1>
         <Failure error={group.error} />
+        <Link href="/">Все группы</Link>
       </Shell>
     );
   }
+  const data = group.data;
+  const expense = panel?.kind === "expense" ? panel.draft : null;
   return (
-    <Shell>
-      <h1>{group.data.name}</h1>
-      {group.data.members.length === 1 && <InviteLink group={group.data} />}
-      <div className="columns">
-        <div className="stack debts">
-          <Debts group={group.data} />
-        </div>
-        <div className="stack add">
-          <Assistant group={group.data} onEdit={prepare} />
-          <AddExpense
-            key={`${group.data.members.length}-${round}`}
-            group={group.data}
-            draft={draft}
-            onDone={() => prepare(null)}
-          />
-        </div>
-        <div className="stack log">
-          <History group={group.data} onEdit={prepare} />
-        </div>
-        <div className="stack more">
-          {group.data.members.length > 1 && <InviteLink group={group.data} />}
-          <ConnectTelegram groupId={group.data.id} />
-          <GroupSettings group={group.data} />
-          <Feedback />
-        </div>
-      </div>
-    </Shell>
+    <div className="app">
+      <Header
+        group={data}
+        onMenu={() => setPanel({ kind: "group" })}
+        onSettle={() => setPanel({ kind: "settle" })}
+      />
+      <Feed
+        group={data}
+        assistant={assistant}
+        onOpen={(entry) => setPanel({ kind: "entry", entry })}
+        onEdit={openForm}
+      />
+      <Composer group={data} assistant={assistant} onForm={openForm} />
+      <Toast text={notice} onGone={setNotice} />
+
+      <Sheet
+        open={panel?.kind === "expense"}
+        title={expense?.entryId ? "Изменить расход" : "Новый расход"}
+        onClose={close}
+      >
+        <ExpenseForm
+          group={data}
+          draft={expense}
+          onDone={() => {
+            if (expense?.fromLine) assistant.dismiss(expense.fromLine);
+            setNotice(expense?.entryId ? "Сохранено" : "Добавлено");
+            close();
+          }}
+        />
+      </Sheet>
+      <Sheet open={panel?.kind === "settle"} title="Как рассчитаться" onClose={close}>
+        <Settle group={data} onDone={close} />
+      </Sheet>
+      <Sheet
+        open={panel?.kind === "entry"}
+        title={
+          panel?.kind === "entry"
+            ? panel.entry.kind === "settlement"
+              ? "Перевод"
+              : panel.entry.title
+            : ""
+        }
+        onClose={close}
+      >
+        {panel?.kind === "entry" && (
+          <EntryDetails group={data} entry={panel.entry} onEdit={openForm} onDone={close} />
+        )}
+      </Sheet>
+      <Sheet open={panel?.kind === "group"} title="Группа" onClose={close}>
+        <GroupOptions group={data} />
+      </Sheet>
+    </div>
   );
 }
