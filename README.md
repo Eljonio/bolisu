@@ -16,7 +16,7 @@ flowchart LR
 | Area           | Works                                                                | Missing                                        |
 | -------------- | -------------------------------------------------------------------- | ---------------------------------------------- |
 | Product        | Groups, invites, expenses, undo, settlement, history, interview form | **Public address, interviews, users**          |
-| Integrations   | Gemini and Telegram against local fakes                              | Live keys, Google sign-in                      |
+| Integrations   | Gemini, Telegram and Google sign-in against local fakes              | Live keys                                      |
 | Agents         | Orchestrator, phone bot and on-call, tested with fakes               | A live run, so no logs and no cost per feature |
 | Load           | Seven tiers, 1,000 to 100,000 users an hour, on a laptop             | A run against the server                       |
 | Infrastructure | Helm charts, alerts, backups and drills on a local cluster           | Server, `.kz` domain, TLS grade                |

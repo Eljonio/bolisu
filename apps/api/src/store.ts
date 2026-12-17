@@ -60,26 +60,63 @@ export class Store {
   }
 
   async createSession(name: string, visitorId: string | null) {
-    const secret = token(32);
-    const user = await transaction(this.#db, async (tx) => {
+    return transaction(this.#db, async (tx) => {
       const { rows } = await tx.query<Schemas["User"]>(
         "insert into users (name, visitor_id) values ($1, $2) returning id, name",
         [name.trim(), visitorId],
       );
       const created = rows[0];
       if (!created) throw new Error("user was not created");
-      await tx.query(
-        "insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))",
-        [hash(secret), created.id, this.#sessionDays],
-      );
-      return created;
+      return { user: created, secret: await this.#startSession(tx, created.id) };
     });
-    return { user, secret };
   }
 
-  async userBySession(secret: string): Promise<Schemas["User"] | null> {
-    const { rows } = await this.#db.query<Schemas["User"]>(
-      `select u.id, u.name from sessions s join users u on u.id = s.user_id
+  async #startSession(tx: Tx, userId: string): Promise<string> {
+    const secret = token(32);
+    await tx.query(
+      "insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))",
+      [hash(secret), userId, this.#sessionDays],
+    );
+    return secret;
+  }
+
+  /**
+   * A known Google account brings its person back. An unknown one is attached to whoever is signed
+   * in, or becomes a new person. Returns a new session, or null when the current one stays.
+   */
+  async signInWithGoogle(
+    account: { subject: string; name: string },
+    currentSecret: string | null,
+    visitorId: string | null,
+  ): Promise<string | null> {
+    const current = currentSecret ? await this.userBySession(currentSecret) : null;
+    return transaction(this.#db, async (tx) => {
+      const known = await tx.query<{ id: string }>("select id from users where google_sub = $1", [
+        account.subject,
+      ]);
+      const knownId = known.rows[0]?.id;
+      if (knownId) return knownId === current?.id ? null : this.#startSession(tx, knownId);
+      if (current) {
+        const attached = await tx.query(
+          "update users set google_sub = $1 where id = $2 and google_sub is null",
+          [account.subject, current.id],
+        );
+        if (attached.rowCount === 1) return null;
+      }
+      const { rows } = await tx.query<{ id: string }>(
+        `insert into users (name, visitor_id, google_sub) values ($1, $2, $3)
+         on conflict (google_sub) do update set google_sub = excluded.google_sub returning id`,
+        [account.name, visitorId, account.subject],
+      );
+      const created = rows[0];
+      if (!created) throw new Error("user was not created");
+      return this.#startSession(tx, created.id);
+    });
+  }
+
+  async userBySession(secret: string): Promise<Schemas["Me"] | null> {
+    const { rows } = await this.#db.query<Schemas["Me"]>(
+      `select u.id, u.name, u.google_sub is not null as google from sessions s join users u on u.id = s.user_id
        where s.token_hash = $1 and s.expires_at > now()`,
       [hash(secret)],
     );

@@ -43,7 +43,7 @@ paths:
         "200":
           {
             description: Current user,
-            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+            content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } },
           }
         default: { $ref: "#/components/responses/Error" }
   /v1/groups:
@@ -235,6 +235,25 @@ paths:
                 properties:
                   url: { type: string }
         default: { $ref: "#/components/responses/Error" }
+  /v1/auth/google:
+    get:
+      operationId: startGoogle
+      summary: Sends the browser to Google to sign in
+      security: []
+      responses:
+        "302": { description: Google's sign-in page }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/auth/google/callback:
+    get:
+      operationId: finishGoogle
+      summary: Google returns the person here
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string, maxLength: 2000 } }
+        - { name: state, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        "302": { description: "The home page, with signin=failed when it did not work" }
+        default: { $ref: "#/components/responses/Error" }
   /v1/features:
     get:
       operationId: getFeatures
@@ -247,10 +266,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [receipts, telegram]
+                required: [receipts, telegram, google]
                 properties:
                   receipts: { type: boolean }
                   telegram: { type: boolean }
+                  google: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
   /v1/invites/{token}:
     parameters:
@@ -401,6 +421,13 @@ components:
       properties:
         id: { $ref: "#/components/schemas/Id" }
         name: { type: string }
+    Me:
+      type: object
+      required: [id, name, google]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        google: { type: boolean, description: Whether a Google account is attached }
     GroupSummary:
       type: object
       required: [id, name, currency, memberCount, myMemberId]
