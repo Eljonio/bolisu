@@ -186,6 +186,7 @@ test("a wrong invite explains what to do", async ({ page }) => {
 
 test("a receipt photo fills the form and waits for confirmation", async ({ page }) => {
   await createGroup(page, "Аида", "Квартира");
+  await expect(page.getByText("Делить траты можно, когда в группе двое или больше.")).toBeVisible();
   const photo = await page.screenshot({ type: "jpeg" });
   await page.getByRole("button", { name: "Добавить расход вручную" }).click();
   await page

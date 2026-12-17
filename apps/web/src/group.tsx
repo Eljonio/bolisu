@@ -336,7 +336,10 @@ function Feed({
       {group.members.length === 1 && (
         <section className="panel stack invite">
           <h2>Позовите остальных</h2>
-          <p>Отправьте ссылку в общий чат. Регистрация не нужна, достаточно имени.</p>
+          <p>
+            Отправьте ссылку в общий чат. Регистрация не нужна, достаточно имени. Делить траты
+            можно, когда в группе двое или больше.
+          </p>
           <InviteLink group={group} />
         </section>
       )}
@@ -357,18 +360,21 @@ function Feed({
           />
         ))}
       </ol>
-      {!entries.isPending && shown.length === 0 && assistant.lines.length === 0 && (
-        <div className="empty">
-          <p>
-            <strong>Здесь будут общие траты.</strong>
-          </p>
-          <p>
-            {assistant.on
-              ? "Напишите внизу, например «продукты 12 000» или «такси 2000, я и Бек», или сфотографируйте чек. Сообщения и фото читает Google Gemini, мы их не храним."
-              : "Нажмите плюс внизу или напишите, например, «продукты 12 000»."}
-          </p>
-        </div>
-      )}
+      {!entries.isPending &&
+        group.members.length > 1 &&
+        shown.length === 0 &&
+        assistant.lines.length === 0 && (
+          <div className="empty">
+            <p>
+              <strong>Здесь будут общие траты.</strong>
+            </p>
+            <p>
+              {assistant.on
+                ? "Напишите внизу, например «продукты 12 000» или «такси 2000, я и Бек», или сфотографируйте чек. Сообщения и фото читает Google Gemini, мы их не храним."
+                : "Нажмите плюс внизу или напишите, например, «продукты 12 000»."}
+            </p>
+          </div>
+        )}
       <div ref={end} />
     </main>
   );
