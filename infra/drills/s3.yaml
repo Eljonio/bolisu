@@ -1,0 +1,35 @@
+# A throwaway S3 store for drills on a local cluster. Production uses a bucket outside the server.
+apiVersion: v1
+kind: Namespace
+metadata: { name: drill }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: s3, namespace: drill }
+spec:
+  selector: { matchLabels: { app: s3 } }
+  template:
+    metadata: { labels: { app: s3 } }
+    spec:
+      containers:
+        - name: s3
+          image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+          command:
+            [
+              sh,
+              -c,
+              "mkdir -p /data/backups && exec versitygw --port :9000 --health /health posix /data",
+            ]
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          envFrom: [{ secretRef: { name: s3 } }]
+          readinessProbe: { httpGet: { path: /health, port: 9000 }, periodSeconds: 2 }
+          resources: { limits: { memory: 512Mi } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: s3, namespace: drill }
+spec:
+  selector: { app: s3 }
+  ports: [{ port: 9000 }]
