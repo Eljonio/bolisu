@@ -1,4 +1,4 @@
-{{- $job := `job="prod/bolisu-api"` }}
+{{- $job := printf `job="%s/bolisu-api"` .Values.environment }}
 {{- $m := "http_server_request_duration_seconds" }}
 {{- $rules := list
   (dict "uid" "down" "title" "API is down" "noData" "Alerting" "op" "lt" "limit" 1
@@ -33,7 +33,7 @@ data:
             for: 30s
             noDataState: {{ .noData }}
             execErrState: Error
-            labels: { service: bolisu-api, environment: prod }
+            labels: { service: bolisu-api, environment: {{ $.Values.environment }} }
             annotations: { summary: {{ .text | quote }} }
             data:
               - refId: value

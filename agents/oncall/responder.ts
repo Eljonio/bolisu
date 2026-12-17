@@ -1,7 +1,7 @@
 /** Watches alerts and sends the team a diagnosis with its evidence. It has no way to change anything. */
 import type { Gemini } from "../../apps/api/src/gemini.ts";
 import { gemini, required, teamPhone } from "../connections.ts";
-import { type Alert, collect, firing, grafana } from "./evidence.ts";
+import { type Alert, collect, firing, githubMerges, grafana } from "./evidence.ts";
 
 const EVERY_MS = 10_000;
 const SCHEMA = {
@@ -61,7 +61,11 @@ if (import.meta.main) {
     });
     if (alerts) {
       for (const alert of alerts.filter(({ fingerprint }) => !known.has(fingerprint))) {
-        const facts = await collect(get, alert.labels.environment ?? "prod", "Eljonio/bolisu");
+        const facts = await collect(
+          get,
+          alert.labels.environment ?? "prod",
+          githubMerges("Eljonio/bolisu"),
+        );
         await phone(await report(alert, facts, model)).catch((error: Error) =>
           console.error(error.message),
         );

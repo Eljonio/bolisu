@@ -23,13 +23,23 @@ export function grafana(url: string, token: string): Get {
   };
 }
 
+/** Only the message and its cause. The rest of a log line is noise on a phone. */
+function summary(line: string): string {
+  try {
+    const { msg, err } = JSON.parse(line) as { msg: string; err?: { message?: string } };
+    return [msg, err?.message].filter(Boolean).join(": ").slice(0, 200);
+  } catch {
+    return line.slice(0, 200);
+  }
+}
+
 export const firing = (get: Get) =>
   get("/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false") as Promise<Alert[]>;
 
 export async function collect(
   get: Get,
   env: string,
-  repository: string,
+  merges: () => Promise<string[]>,
 ): Promise<Record<string, string[]>> {
   const job = `job="${env}/bolisu-api"`;
   const ask = async (query: string, unit: (value: number) => string) => {
@@ -54,37 +64,26 @@ export async function collect(
         `topk(3, histogram_quantile(0.95, sum by (le, http_route)(rate(${METRIC}_bucket{${job}}[5m]))) > 0)`,
         ms,
       ),
-    "running API pods": () =>
+    "API pods": () =>
       ask(
-        `count(k8s_pod_uptime{k8s_namespace_name="${env}",k8s_pod_name=~"bolisu-api.*"}) or vector(0)`,
+        `count(last_over_time(k8s_pod_memory_working_set_bytes{k8s_namespace_name="${env}",k8s_pod_name=~"bolisu-api.*"}[1m]))`,
         String,
       ),
     "requests waiting for a database connection": () =>
       ask(`sum(db_client_connection_pending_requests{${job}})`, String),
-    "warnings and errors in the log": async () => {
-      const query = `{k8s_namespace_name="${env}"} | json | level >= 40`;
+    "API log, warnings and errors": async () => {
+      const query = `{k8s_namespace_name="${env}"} | json | __error__="" | k8s_pod_name=~"bolisu-api.*" | level >= 40`;
       const answer = (await get(LOKI + encodeURIComponent(query))) as {
         data: { result: { values: [string, string][] }[] };
       };
-      const lines = answer.data.result.flatMap((stream) =>
-        stream.values.map(([, line]) => line.slice(0, 300)),
-      );
-      return [...new Set(lines)].slice(0, 8);
+      const counts = new Map<string, number>();
+      for (const [, line] of answer.data.result.flatMap((stream) => stream.values)) {
+        const text = summary(line);
+        counts.set(text, (counts.get(text) ?? 0) + 1);
+      }
+      return [...counts].slice(0, 8).map(([text, count]) => `${count} x ${text}`);
     },
-    "last merged changes": async () => {
-      const response = await fetch(
-        `https://api.github.com/repos/${repository}/commits?per_page=3`,
-        { signal: AbortSignal.timeout(8_000) },
-      );
-      const commits = (await response.json()) as {
-        sha: string;
-        commit: { message: string; committer: { date: string } };
-      }[];
-      return commits.map(
-        ({ sha, commit }) =>
-          `${sha.slice(0, 7)} ${commit.committer.date} ${commit.message.split("\n")[0]}`,
-      );
-    },
+    "last merged changes": merges,
   };
   // One broken source must not hide the others, and its silence is a fact too.
   const answers = await Promise.all(
@@ -95,3 +94,17 @@ export async function collect(
   );
   return Object.fromEntries(answers);
 }
+
+export const githubMerges = (repository: string) => async () => {
+  const response = await fetch(`https://api.github.com/repos/${repository}/commits?per_page=3`, {
+    signal: AbortSignal.timeout(8_000),
+  });
+  const commits = (await response.json()) as {
+    sha: string;
+    commit: { message: string; committer: { date: string } };
+  }[];
+  return commits.map(
+    ({ sha, commit }) =>
+      `${sha.slice(0, 7)} ${commit.committer.date} ${commit.message.split("\n")[0]}`,
+  );
+};

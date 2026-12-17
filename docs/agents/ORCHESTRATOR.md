@@ -40,7 +40,7 @@ TEAM_BOT_TOKEN=... TEAM_CHAT_ID=... GEMINI_API_KEY=... node agents/phone.ts
 
 ## On call
 
-`agents/oncall/responder.ts` watches Grafana alerts with a viewer token. For each new alert it collects failing and slow endpoints, running pods, log errors and the last merges, asks Gemini for a likely cause and sends everything to the phone. Without Gemini it sends the facts alone. It has no credentials that could change anything.
+`agents/oncall/responder.ts` watches Grafana alerts with a viewer token. For each new alert it collects failing and slow endpoints, running pods, log errors and the last merges, asks Gemini for a likely cause and sends everything to the phone. Without Gemini it sends the facts alone. It has no credentials that could change anything. [Drill](oncall-drill.md)
 
 ## Status
 
