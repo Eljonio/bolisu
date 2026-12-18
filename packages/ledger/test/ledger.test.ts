@@ -4,6 +4,7 @@ import {
   balances,
   EXACT_LIMIT,
   expensePostings,
+  itemShares,
   LedgerError,
   type Posting,
   settlementPostings,
@@ -112,4 +113,54 @@ test("random groups: splits add up, transfers clear every debt", () => {
     assert.ok(transfers.every((t) => t.amount > 0));
     assert.deepEqual(applyTransfers(start, transfers), []);
   }
+});
+
+test("a bill split by its lines: my salad, your steak, our juice", () => {
+  const shares = itemShares([
+    { amount: 250000, memberIds: ["nadir"] },
+    { amount: 900000, memberIds: ["bek"] },
+    { amount: 900000, memberIds: ["aida"] },
+    { amount: 300000, memberIds: ["nadir", "bek", "aida"] },
+  ]);
+  const postings = expensePostings("aida", 2350000, shares);
+  assert.deepEqual(Object.fromEntries(postings.map((p) => [p.memberId, p.amount])), {
+    aida: 1350000,
+    nadir: -350000,
+    bek: -1000000,
+  });
+});
+
+test("lines with leftovers stay exact and add up to the bill", () => {
+  const next = random(7);
+  const people = ["a", "b", "c", "d", "e"];
+  for (let round = 0; round < 500; round++) {
+    const items = Array.from({ length: 1 + Math.floor(next() * 6) }, () => ({
+      amount: 1 + Math.floor(next() * 100000),
+      memberIds: people
+        .filter(() => next() < 0.5)
+        .concat("a")
+        .filter((v, i, all) => all.indexOf(v) === i),
+    }));
+    const total = items.reduce((sum, item) => sum + item.amount, 0);
+    const shares = itemShares(items);
+    assert.equal(
+      shares.reduce((sum, s) => sum + s.weight, 0),
+      total,
+    );
+    // The weights are the amounts, so the split gives them back unchanged.
+    const debits = split(total, shares);
+    assert.deepEqual(
+      debits.map((d) => d.amount),
+      shares.map((s) => s.weight),
+    );
+  }
+});
+
+test("one tiyn for three people: two owe nothing and are left out", () => {
+  assert.deepEqual(itemShares([{ amount: 1, memberIds: ["a", "b", "c"] }]), [
+    { memberId: "a", weight: 1 },
+  ]);
+  assert.throws(() => itemShares([]), LedgerError);
+  assert.throws(() => itemShares([{ amount: 100, memberIds: [] }]), LedgerError);
+  assert.throws(() => itemShares([{ amount: 1.5, memberIds: ["a"] }]), LedgerError);
 });

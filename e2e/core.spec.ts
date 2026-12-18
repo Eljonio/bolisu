@@ -306,3 +306,57 @@ test("a sign-in code opens the same groups on another device", async ({ page, br
   await expect(third.getByRole("alert")).toHaveText(/Код не подошёл/);
   await other.close();
 });
+
+test("a café bill is split by its lines: my salad, your steak, our juice", async ({
+  page,
+  browser,
+}) => {
+  const invite = await createGroup(page, "Аида", "Ужин в Алматы");
+  await join(browser, invite, "Бек");
+  await join(browser, invite, "Надир");
+  await page.reload();
+  await page.getByRole("button", { name: "Добавить расход вручную" }).click();
+  const sheet = page.getByRole("dialog", { name: "Новый расход" });
+  await sheet.getByLabel("За что").fill("Кафе");
+  await sheet.getByLabel("По позициям").check();
+
+  const lines = [
+    { title: "Салат", amount: "2500", who: ["Надир"] },
+    { title: "Стейк", amount: "9000", who: ["Бек"] },
+    { title: "Стейк", amount: "9000", who: ["Вы"] },
+    { title: "Сок", amount: "3000", who: ["Вы", "Бек", "Надир"] },
+  ];
+  for (const [i, line] of lines.entries()) {
+    if (i > 0) await sheet.getByRole("button", { name: "Добавить позицию" }).click();
+    await sheet.getByLabel(`Позиция ${i + 1}: что`).fill(line.title);
+    await sheet.getByLabel(`Позиция ${i + 1}: сумма`).fill(line.amount);
+    const who = sheet.getByRole("group", { name: `Позиция ${i + 1}: кто` });
+    for (const person of ["Вы", "Бек", "Надир"]) {
+      const box = who.getByLabel(person, { exact: true });
+      await (line.who.includes(person) ? box.check() : box.uncheck());
+    }
+  }
+  const preview = sheet.getByRole("region", { name: "Кто сколько платит" });
+  await expect(preview).toContainText(/Итого 23\s500\s₸/);
+  await expect(preview.getByRole("listitem").filter({ hasText: "Надир" })).toContainText(
+    /3\s500\s₸/,
+  );
+  await expect(preview.getByRole("listitem").filter({ hasText: "Бек" })).toContainText(
+    /10\s000\s₸/,
+  );
+  await shot(page, "items");
+  await noSidewaysScroll(page);
+  await sheet.getByRole("button", { name: "Добавить", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText(/Вам должны 13\s500\s₸/)).toBeVisible();
+
+  await page.getByRole("button", { name: /Кафе/ }).click();
+  const details = page.getByRole("dialog", { name: "Кафе" });
+  await expect(details.getByRole("heading", { name: "Что в чеке" })).toBeVisible();
+  await expect(details.getByText("Салат")).toBeVisible();
+  await shot(page, "items-details");
+  await details.getByRole("button", { name: "Изменить" }).click();
+  const form = page.getByRole("dialog", { name: "Изменить расход" });
+  await expect(form.getByLabel("По позициям")).toBeChecked();
+  await expect(form.getByLabel("Позиция 4: сумма")).toHaveValue("3000");
+});

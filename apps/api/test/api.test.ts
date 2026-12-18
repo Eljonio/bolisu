@@ -730,3 +730,71 @@ test("a sign-in code moves the same person to another device, once", async () =>
   assert.equal((await claim("O0I1-ABCD")).status, 400);
   assert.equal((await claim("")).status, 400);
 });
+
+test("a café bill is split by its lines and keeps them", async () => {
+  const { id, owner, people, ids, expenses } = await flat("Aida", "Bek", "Nadir");
+  const [aida, bek, nadir] = ids as [string, string, string];
+  const bill = {
+    title: "Кафе",
+    amount: 2350001,
+    currency: "KZT",
+    payerId: aida,
+    items: [
+      { title: "Салат", amount: 250000, memberIds: [nadir] },
+      { title: "Стейк", amount: 900000, memberIds: [bek] },
+      { title: "Стейк", amount: 900000, memberIds: [aida] },
+      { title: "Сок", amount: 300001, memberIds: [nadir, bek, aida] },
+    ],
+  };
+  const added = await owner.write<Schemas["Entry"]>(expenses, bill);
+  assert.equal(added.status, 201);
+  const owes = new Map(added.body.postings.map((p) => [p.memberId, p.amount]));
+  // Salad 2500 + a third of the juice 1000; steak 9000 + a third of the juice. The juice is
+  // 3000,01 ₸, so one of the three carries the extra tiyn, and the postings still sum to zero.
+  const nadirOwes = -(owes.get(nadir) ?? 0);
+  const bekOwes = -(owes.get(bek) ?? 0);
+  const aidaGets = owes.get(aida) ?? 0;
+  assert.ok(nadirOwes === 350000 || nadirOwes === 350001, `nadir owes ${nadirOwes}`);
+  assert.ok(bekOwes === 1000000 || bekOwes === 1000001, `bek owes ${bekOwes}`);
+  assert.equal(aidaGets, nadirOwes + bekOwes);
+  const aidaShare = 2350001 - aidaGets;
+  assert.equal(
+    nadirOwes - 350000 + (bekOwes - 1000000) + (aidaShare - 1000000),
+    1,
+    "one extra tiyn",
+  );
+  assert.deepEqual(added.body.items, bill.items);
+
+  const nadirView = await (people[2] as Person).group(id);
+  const nadirBalance = nadirView.currencies[0]?.balances.find((b) => b.memberId === nadir);
+  assert.ok(Math.abs((nadirBalance?.amount ?? 0) + 350000) <= 1);
+
+  const wrong = await owner.write<Schemas["Error"]>(expenses, { ...bill, amount: 2350000 });
+  assert.deepEqual([wrong.status, wrong.body.code], [400, "items_total"]);
+  const both = await owner.write(expenses, { ...bill, shares: [{ memberId: aida, weight: 1 }] });
+  assert.equal(both.status, 400);
+  const { items: _lines, ...neither } = bill;
+  assert.equal((await owner.write(expenses, neither)).status, 400);
+  const stranger = await signIn("Eve");
+  const strangerMember = (
+    await stranger.call<Schemas["GroupSummary"]>("POST", "/v1/groups", {
+      name: "Other",
+      currency: "KZT",
+    })
+  ).body.myMemberId;
+  const outsider = await owner.write(expenses, {
+    ...bill,
+    items: [...bill.items.slice(0, 3), { amount: 300001, memberIds: [strangerMember] }],
+  });
+  assert.equal(outsider.status, 422);
+
+  const edited = await owner.call<Schemas["Entry"]>(
+    "PUT",
+    `/v1/groups/${id}/entries/${added.body.id}`,
+    { ...bill, amount: 2100001, items: bill.items.filter((item) => item.title !== "Салат") },
+  );
+  assert.equal(edited.status, 201);
+  assert.equal(edited.body.items?.length, 3);
+  assert.equal(edited.body.editOf, added.body.id);
+  assert.ok(!edited.body.postings.some((p) => p.memberId === nadir && p.amount < -200000));
+});

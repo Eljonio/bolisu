@@ -10,6 +10,8 @@ export type ExpenseDraft = {
   currency: Currency;
   payerId: string;
   memberIds: string[];
+  /** Set when the expense was split by the lines of the bill. */
+  items?: Schemas["ExpenseItem"][];
   /** Set when the form edits this expense instead of adding a new one. */
   entryId?: string;
   /** Set when the draft came from the assistant, so its message leaves the feed once saved. */

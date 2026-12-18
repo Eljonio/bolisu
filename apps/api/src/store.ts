@@ -3,8 +3,10 @@ import type { components, operations } from "@bolisu/contract";
 import {
   balances,
   expensePostings,
+  itemShares,
   LedgerError,
   type Posting,
+  type Share,
   settlementPostings,
   simplify,
 } from "@bolisu/ledger";
@@ -23,7 +25,7 @@ const CODE_MINUTES = 10;
 
 const ENTRY = `
   select e.id, e.seq, e.kind, e.title, e.amount, e.currency, e.payer_id as "payerId",
-    e.created_at as "createdAt", e.reverses_id as "reversesId", e.edit_of as "editOf",
+    e.created_at as "createdAt", e.reverses_id as "reversesId", e.edit_of as "editOf", e.items,
     exists (select from entries r where r.reverses_id = e.id) as reversed,
     (select json_agg(json_build_object('memberId', p.member_id, 'amount', p.amount) order by p.member_id)
        from postings p where p.entry_id = e.id) as postings
@@ -45,8 +47,31 @@ type NewEntry = {
   postings: Posting[];
   reversesId?: string;
   editOf?: string;
+  items?: Schemas["ExpenseItem"][];
 };
 type ExpenseInput = Schemas["ExpenseInput"];
+
+/** An expense comes split by shares or by the lines of the bill, never both. */
+function sharesOf(body: ExpenseInput): Share[] {
+  const { items, shares } = body;
+  if (items && shares) throw new ApiError(400, "invalid_request", "send shares or items, not both");
+  if (items) {
+    const sum = items.reduce((total, item) => total + item.amount, 0);
+    if (sum !== body.amount) {
+      throw new ApiError(400, "items_total", "the lines must add up to the amount");
+    }
+    return fromLedger(() => itemShares(items));
+  }
+  if (!shares) throw new ApiError(400, "invalid_request", "send shares or items");
+  return shares;
+}
+
+/** Everyone the expense names: the payer, and every person in a share or a line. */
+const peopleOf = (body: ExpenseInput) => [
+  body.payerId,
+  ...(body.items?.flatMap((item) => item.memberIds) ?? []),
+  ...(body.shares?.map((share) => share.memberId) ?? []),
+];
 
 export class Store {
   readonly #db: Db;
@@ -309,8 +334,8 @@ export class Store {
       throw new ApiError(422, "no_effect", "this expense does not change any balance");
     }
     const { rows } = await tx.query<{ id: string }>(
-      `insert into entries (group_id, kind, title, amount, currency, payer_id, created_by, reverses_id, edit_of)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+      `insert into entries (group_id, kind, title, amount, currency, payer_id, created_by, reverses_id, edit_of, items)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
       [
         groupId,
         entry.kind,
@@ -321,6 +346,7 @@ export class Store {
         userId,
         entry.reversesId ?? null,
         entry.editOf ?? null,
+        entry.items ? JSON.stringify(entry.items) : null,
       ],
     );
     const id = rows[0]?.id;
@@ -389,9 +415,10 @@ export class Store {
         amount: body.amount,
         currency: body.currency,
         payerId: body.payerId,
-        postings: fromLedger(() => expensePostings(body.payerId, body.amount, body.shares)),
+        postings: fromLedger(() => expensePostings(body.payerId, body.amount, sharesOf(body))),
+        ...(body.items ? { items: body.items } : {}),
       }),
-      [body.payerId, ...body.shares.map((share) => share.memberId)],
+      peopleOf(body),
     );
   }
 
@@ -407,8 +434,9 @@ export class Store {
       if (original.reversed) {
         throw new ApiError(409, "already_reversed", "this expense was already undone or edited");
       }
-      await this.#assertMembers(tx, groupId, [body.payerId, ...body.shares.map((s) => s.memberId)]);
-      const postings = fromLedger(() => expensePostings(body.payerId, body.amount, body.shares));
+      const shares = sharesOf(body);
+      await this.#assertMembers(tx, groupId, peopleOf(body));
+      const postings = fromLedger(() => expensePostings(body.payerId, body.amount, shares));
       await this.#insertEntry(tx, userId, groupId, {
         kind: "reversal",
         title: original.title,
@@ -426,6 +454,7 @@ export class Store {
         payerId: body.payerId,
         postings,
         editOf: original.id,
+        ...(body.items ? { items: body.items } : {}),
       });
       return this.#entry(tx, groupId, id);
     });

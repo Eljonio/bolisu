@@ -419,15 +419,22 @@ export interface components {
         }[];
       }[];
     };
+    /** @description Send exactly one of shares (everyone in them splits the whole amount, by weight) or items (lines of one bill, each split equally among its own people; amount is their sum). */
     ExpenseInput: {
       title: components["schemas"]["Name"];
       amount: components["schemas"]["Amount"];
       currency: components["schemas"]["Currency"];
       payerId: components["schemas"]["Id"];
-      shares: {
+      shares?: {
         memberId: components["schemas"]["Id"];
         weight: number;
       }[];
+      items?: components["schemas"]["ExpenseItem"][];
+    };
+    ExpenseItem: {
+      title?: string;
+      amount: components["schemas"]["Amount"];
+      memberIds: components["schemas"]["Id"][];
     };
     Entry: {
       id: components["schemas"]["Id"];
@@ -448,6 +455,8 @@ export interface components {
        */
       editOf: string | null;
       reversed: boolean;
+      /** @description The lines of the bill, when the expense was split by them */
+      items: components["schemas"]["ExpenseItem"][] | null;
       postings: {
         memberId: components["schemas"]["Id"];
         amount: number;

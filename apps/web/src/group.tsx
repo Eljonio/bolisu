@@ -5,6 +5,7 @@ import { client, type Schemas, unwrap, useFeatures } from "./api.ts";
 import { AssistantLine, type useAssistant as UseAssistant, useAssistant } from "./assistant.tsx";
 import { IconBack, IconCamera, IconMore, IconPlus, IconSend } from "./icons.tsx";
 import { InstallApp } from "./install.tsx";
+import { ItemLines, type Line, newLine, readLines } from "./items.tsx";
 import { CURRENCIES, type Currency, formatMoney, parseAmount, plural } from "./money.ts";
 import { type ExpenseDraft, nameOf } from "./people.ts";
 import { ReceiptPhoto } from "./receipt.tsx";
@@ -461,6 +462,17 @@ function ExpenseForm({
   const key = useIdempotencyKey();
   const [problem, setProblem] = useState<Error | null>(null);
   const editing = draft?.entryId;
+  const everyone = group.members.map((m) => m.id);
+  const [byLines, setByLines] = useState(Boolean(draft?.items));
+  const [currency, setCurrency] = useState<Currency>(draft?.currency ?? group.currency);
+  const [lines, setLines] = useState<Line[]>(
+    () =>
+      draft?.items?.map((item) => ({
+        ...newLine(item.memberIds),
+        title: item.title ?? "",
+        amount: forForm(item.amount),
+      })) ?? [newLine(everyone)],
+  );
   const save = useMutation({
     mutationFn: (body: Schemas["ExpenseInput"]) =>
       editing
@@ -483,21 +495,42 @@ function ExpenseForm({
     if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
       field.value = value;
   };
+  /** The split part of the body: the lines of the bill, or equal shares of the whole sum. */
+  const splitOf = (
+    data: FormData,
+  ): Error | Pick<Schemas["ExpenseInput"], "amount" | "shares" | "items"> => {
+    if (byLines) {
+      const read = readLines(lines);
+      const items: Schemas["ExpenseItem"][] = [];
+      for (const [i, line] of read.entries()) {
+        if (line.amount === null) return new Error(`Позиция ${i + 1}: введите сумму числом`);
+        if (line.memberIds.length === 0) return new Error(`Позиция ${i + 1}: отметьте, кто`);
+        items.push({
+          ...(line.title ? { title: line.title } : {}),
+          amount: line.amount,
+          memberIds: line.memberIds,
+        });
+      }
+      return { amount: items.reduce((sum, item) => sum + item.amount, 0), items };
+    }
+    const amount = parseAmount(String(data.get("amount")));
+    const members = data.getAll("member").map(String);
+    if (amount === null) return new Error("Введите сумму числом, например 12 500");
+    if (members.length === 0) return new Error("Отметьте, на кого делим");
+    return { amount, shares: members.map((memberId) => ({ memberId, weight: 1 })) };
+  };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const amount = parseAmount(String(data.get("amount")));
-    const members = data.getAll("member").map(String);
-    if (amount === null) return setProblem(new Error("Введите сумму числом, например 12 500"));
-    if (members.length === 0) return setProblem(new Error("Отметьте, на кого делим"));
+    const split = splitOf(data);
+    if (split instanceof Error) return setProblem(split);
     setProblem(null);
     save.mutate(
       {
         title: String(data.get("title")),
-        amount,
         currency: String(data.get("currency")) as Currency,
         payerId: String(data.get("payer")),
-        shares: members.map((memberId) => ({ memberId, weight: 1 })),
+        ...split,
       },
       {
         onSuccess: async () => {
@@ -511,7 +544,17 @@ function ExpenseForm({
   return (
     <form ref={form} className="stack" onSubmit={submit} onChange={key.renew}>
       {editing && <p className="hint">Старая запись останется в ленте зачёркнутой.</p>}
-      {!editing && (
+      <div className="segmented" role="radiogroup" aria-label="Как делим">
+        <label>
+          <input type="radio" name="split" checked={!byLines} onChange={() => setByLines(false)} />
+          Поровну
+        </label>
+        <label>
+          <input type="radio" name="split" checked={byLines} onChange={() => setByLines(true)} />
+          По позициям
+        </label>
+      </div>
+      {!editing && !byLines && (
         <ReceiptPhoto
           groupId={group.id}
           onDraft={(read) => {
@@ -531,19 +574,25 @@ function ExpenseForm({
           defaultValue={draft?.title}
         />
       </Field>
-      <div className="pair">
-        <Field label="Сумма">
-          <input
-            name="amount"
-            required
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="12 000"
-            defaultValue={draft && draft.amount > 0 ? forForm(draft.amount) : undefined}
-          />
-        </Field>
+      <div className={byLines ? "" : "pair"}>
+        {!byLines && (
+          <Field label="Сумма">
+            <input
+              name="amount"
+              required
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="12 000"
+              defaultValue={draft && draft.amount > 0 ? forForm(draft.amount) : undefined}
+            />
+          </Field>
+        )}
         <Field label="Валюта">
-          <select name="currency" defaultValue={draft?.currency ?? group.currency}>
+          <select
+            name="currency"
+            defaultValue={draft?.currency ?? group.currency}
+            onChange={(event) => setCurrency(event.target.value as Currency)}
+          >
             {CURRENCIES.map((c) => (
               <option key={c.code} value={c.code}>
                 {c.code}
@@ -561,20 +610,24 @@ function ExpenseForm({
           ))}
         </select>
       </Field>
-      <fieldset>
-        <legend>Делим поровну между</legend>
-        {group.members.map((m) => (
-          <label key={m.id} className="check">
-            <input
-              type="checkbox"
-              name="member"
-              value={m.id}
-              defaultChecked={draft ? draft.memberIds.includes(m.id) : true}
-            />
-            {nameOf(group, m.id)}
-          </label>
-        ))}
-      </fieldset>
+      {byLines ? (
+        <ItemLines group={group} lines={lines} currency={currency} onChange={setLines} />
+      ) : (
+        <fieldset>
+          <legend>Делим поровну между</legend>
+          {group.members.map((m) => (
+            <label key={m.id} className="check">
+              <input
+                type="checkbox"
+                name="member"
+                value={m.id}
+                defaultChecked={draft ? draft.memberIds.includes(m.id) : true}
+              />
+              {nameOf(group, m.id)}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <Failure error={problem ?? save.error} />
       <button type="submit" className="primary" disabled={save.isPending}>
         {editing ? "Сохранить" : "Добавить"}
@@ -625,6 +678,29 @@ function EntryDetails({
         <dt>Когда</dt>
         <dd>{when}</dd>
       </dl>
+      {entry.items && (
+        <section className="stack tight">
+          <h3>Что в чеке</h3>
+          <ul className="shares">
+            {entry.items.map((item, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: lines have no id and never reorder here
+              <li key={i}>
+                <span>
+                  {item.title || `Позиция ${i + 1}`}
+                  <small className="hint">
+                    {" "}
+                    ·{" "}
+                    {item.memberIds.length === group.members.length
+                      ? "все"
+                      : item.memberIds.map((id) => nameOf(group, id)).join(", ")}
+                  </small>
+                </span>
+                <strong>{money(item.amount, entry.currency)}</strong>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {entry.kind === "expense" && (
         <section className="stack tight">
           <h3>Что это меняет</h3>
@@ -672,6 +748,7 @@ function EntryDetails({
                   currency: entry.currency,
                   payerId: entry.payerId,
                   memberIds: sharersOf(entry),
+                  ...(entry.items ? { items: entry.items } : {}),
                   entryId: entry.id,
                 })
               }
