@@ -36,6 +36,40 @@ paths:
       responses:
         "204": { description: Signed out }
         default: { $ref: "#/components/responses/Error" }
+  /v1/session/codes:
+    post:
+      operationId: createSigninCode
+      summary: A one-time code that signs the same person in on another device or in the installed app
+      description: The code works once and for ten minutes. A newer code replaces the older one.
+      responses:
+        "201":
+          {
+            description: Code issued,
+            content: { application/json: { schema: { $ref: "#/components/schemas/SigninCode" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
+  /v1/session/claim:
+    post:
+      operationId: claimSigninCode
+      summary: Sign in with a code from another device
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 20 }
+      responses:
+        "201":
+          {
+            description: Signed in as the person who asked for the code,
+            content: { application/json: { schema: { $ref: "#/components/schemas/User" } } },
+          }
+        default: { $ref: "#/components/responses/Error" }
   /v1/me:
     get:
       operationId: getMe
@@ -498,6 +532,12 @@ components:
       properties:
         id: { $ref: "#/components/schemas/Id" }
         name: { type: string }
+    SigninCode:
+      type: object
+      required: [code, expiresAt]
+      properties:
+        code: { type: string, description: "Eight letters and digits as XXXX-XXXX" }
+        expiresAt: { type: string, format: date-time }
     Me:
       type: object
       required: [id, name, google]

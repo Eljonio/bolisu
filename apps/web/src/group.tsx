@@ -4,6 +4,7 @@ import { Link, useLocation } from "wouter";
 import { client, type Schemas, unwrap, useFeatures } from "./api.ts";
 import { AssistantLine, type useAssistant as UseAssistant, useAssistant } from "./assistant.tsx";
 import { IconBack, IconCamera, IconMore, IconPlus, IconSend } from "./icons.tsx";
+import { InstallApp } from "./install.tsx";
 import { CURRENCIES, type Currency, formatMoney, parseAmount, plural } from "./money.ts";
 import { type ExpenseDraft, nameOf } from "./people.ts";
 import { ReceiptPhoto } from "./receipt.tsx";
@@ -725,6 +726,7 @@ function GroupOptions({ group }: { group: Group }) {
         </p>
         <InviteLink group={group} />
       </section>
+      <InstallApp heading="h3" />
       {features.data?.telegram && (
         <section className="stack tight">
           <h3>Расходы из Telegram</h3>

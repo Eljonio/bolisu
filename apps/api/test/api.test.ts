@@ -686,3 +686,47 @@ test("the assistant answers members with a draft that nothing saves", async () =
   assert.equal((await owner.call("POST", url, { message: "такси 1" })).status, 429);
   assert.deepEqual((await owner.group(id)).currencies, []);
 });
+
+test("a sign-in code moves the same person to another device, once", async () => {
+  const { id, owner } = await flat("Aida", "Bek");
+  const me = (await owner.call<Schemas["Me"]>("GET", "/v1/me")).body;
+  const issue = () => owner.call<Schemas["SigninCode"]>("POST", "/v1/session/codes");
+  const claim = (code: string) =>
+    new Person().call<Schemas["Error"]>("POST", "/v1/session/claim", { code });
+
+  const issued = await issue();
+  assert.equal(issued.status, 201);
+  assert.match(issued.body.code, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  const minutes = (Date.parse(issued.body.expiresAt) - Date.now()) / 60_000;
+  assert.ok(minutes > 9 && minutes <= 10, `code lives ${minutes} minutes`);
+
+  // Typed on a phone: lower case, a space instead of the dash.
+  const phone = new Person();
+  const typed = issued.body.code.toLowerCase().replace("-", " ");
+  const claimed = await phone.call<Schemas["User"]>("POST", "/v1/session/claim", { code: typed });
+  assert.equal(claimed.status, 201);
+  assert.equal(claimed.body.id, me.id);
+  assert.equal((await phone.group(id)).myMemberId, (await owner.group(id)).myMemberId);
+  assert.equal((await owner.call("GET", "/v1/me")).status, 200, "the first device stays signed in");
+
+  const reused = await claim(issued.body.code);
+  assert.deepEqual([reused.status, reused.body.code], [400, "code_invalid"]);
+
+  const older = (await issue()).body.code;
+  const newer = (await issue()).body.code;
+  assert.equal((await claim(older)).status, 400, "a newer code replaces the older one");
+
+  await db.query(
+    "update signin_codes set expires_at = now() - interval '1 second' where user_id = $1",
+    [me.id],
+  );
+  assert.equal((await claim(newer)).status, 400, "an expired code is refused");
+
+  const raced = (await issue()).body.code;
+  const both = await Promise.all([claim(raced), claim(raced)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 400]);
+
+  assert.equal((await new Person().call("POST", "/v1/session/codes")).status, 401);
+  assert.equal((await claim("O0I1-ABCD")).status, 400);
+  assert.equal((await claim("")).status, 400);
+});

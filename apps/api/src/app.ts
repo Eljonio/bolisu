@@ -171,6 +171,15 @@ export async function buildApp(
       await store.deleteSession(request.cookies[SESSION_COOKIE] ?? "");
       return reply.clearCookie(SESSION_COOKIE, { path: "/" }).code(204).send();
     },
+    async createSigninCode(request: FastifyRequest, reply: FastifyReply) {
+      return reply.code(201).send(await store.createSigninCode(request.userId));
+    },
+    async claimSigninCode(request: FastifyRequest, reply: FastifyReply) {
+      const { code } = request.body as Body<"claimSigninCode">;
+      const { user, secret } = await store.claimSigninCode(code);
+      signIn(reply, secret);
+      return reply.code(201).send(user);
+    },
     async getMe(request: FastifyRequest) {
       return { id: request.userId, name: request.userName, google: request.userGoogle };
     },

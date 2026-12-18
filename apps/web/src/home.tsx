@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { client, RequestError, recordVisit, unwrap, useFeatures } from "./api.ts";
+import { EnterCode, InstallApp, SigninCode } from "./install.tsx";
 import { CURRENCIES, type Currency, formatMoney, plural } from "./money.ts";
 import { Arrow, Failure, Field, Shell } from "./ui.tsx";
 
@@ -117,6 +118,20 @@ export function Home() {
   });
   useEffect(recordVisit, []);
   if (me.isPending) return <Shell>{null}</Shell>;
+  // Opened from the home screen without a network: say so instead of showing the sign-up page.
+  if (me.isError) {
+    return (
+      <Shell>
+        <section className="stack">
+          <h1>Нет связи</h1>
+          <p>Bolisu покажет ваши группы, когда интернет вернётся.</p>
+          <button type="button" className="primary" onClick={() => me.refetch()}>
+            Повторить
+          </button>
+        </section>
+      </Shell>
+    );
+  }
   return (
     <Shell>
       {!signedIn && (
@@ -148,6 +163,9 @@ export function Home() {
         </section>
       )}
       {signedIn && <CreateGroup signedIn />}
+      {signedIn && <InstallApp />}
+      {signedIn && <SigninCode />}
+      {!signedIn && <EnterCode />}
       {!me.data?.google && <Google signedIn={signedIn} />}
     </Shell>
   );

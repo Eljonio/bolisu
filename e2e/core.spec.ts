@@ -227,3 +227,82 @@ test("markup in names is shown, not executed", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(dialogs).toEqual([]);
 });
+
+test("the site installs: manifest, icons, worker and an offline page", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  const href = await page.locator('link[rel="manifest"]').getAttribute("href");
+  const manifest = await (await page.request.get(href ?? "")).json();
+  expect(manifest).toMatchObject({
+    short_name: "Bolisu",
+    display: "standalone",
+    start_url: "/?utm_source=pwa",
+  });
+  const icons = manifest.icons as { src: string; sizes: string; purpose: string }[];
+  expect(icons.map((i) => `${i.sizes} ${i.purpose}`)).toEqual(
+    expect.arrayContaining(["192x192 any", "512x512 any", "512x512 maskable"]),
+  );
+  for (const src of [...icons.map((i) => i.src), "/apple-touch-icon.png"]) {
+    const response = await page.request.get(src);
+    expect(response.headers()["content-type"], src).toBe("image/png");
+  }
+
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  const cdp = await context.newCDPSession(page);
+  const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
+  // A test browser is a private window, which Chrome reports but a phone never is.
+  expect(installabilityErrors.filter((e) => e.errorId !== "in-incognito")).toEqual([]);
+
+  await page.reload();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Нет связи" })).toBeVisible();
+  const logo = page.locator("header img");
+  await expect
+    .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await shot(page, "offline");
+  await context.setOffline(false);
+});
+
+test("the install button uses the browser's offer", async ({ page }) => {
+  await createGroup(page, "Аида", "Дача");
+  await page.goto("/");
+  await page.evaluate(() => {
+    const offer = new Event("beforeinstallprompt", { cancelable: true });
+    Object.assign(offer, {
+      prompt: async () => Object.assign(window, { prompted: true }),
+      userChoice: Promise.resolve({ outcome: "accepted" }),
+    });
+    window.dispatchEvent(offer);
+  });
+  await page.getByRole("button", { name: "Установить приложение" }).click();
+  await expect.poll(() => page.evaluate(() => "prompted" in window)).toBe(true);
+  await expect(page.getByRole("button", { name: "Установить приложение" })).toBeHidden();
+});
+
+test("a sign-in code opens the same groups on another device", async ({ page, browser }) => {
+  await createGroup(page, "Аида", "Квартира на Розыбакиева");
+  await page.goto("/");
+  await page.getByRole("button", { name: "Получить код" }).click();
+  const code = await page.getByRole("status", { name: "Код входа" }).innerText();
+  expect(code).toMatch(/^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+  await shot(page, "signin-code");
+
+  const other = await browser.newContext();
+  const phone = await other.newPage();
+  await phone.goto("/?utm_source=pwa");
+  await phone.getByLabel("Код входа").fill(code.toLowerCase());
+  await shot(phone, "enter-code");
+  await phone.getByRole("button", { name: "Войти по коду" }).click();
+  await expect(phone.getByRole("link", { name: /Квартира на Розыбакиева/ })).toBeVisible();
+
+  const third = await (await browser.newContext()).newPage();
+  await third.goto("/");
+  await third.getByLabel("Код входа").fill(code);
+  await third.getByRole("button", { name: "Войти по коду" }).click();
+  await expect(third.getByRole("alert")).toHaveText(/Код не подошёл/);
+  await other.close();
+});

@@ -22,6 +22,43 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/session/codes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A one-time code that signs the same person in on another device or in the installed app
+     * @description The code works once and for ten minutes. A newer code replaces the older one.
+     */
+    post: operations["createSigninCode"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/session/claim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Sign in with a code from another device */
+    post: operations["claimSigninCode"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/me": {
     parameters: {
       query?: never;
@@ -342,6 +379,12 @@ export interface components {
       id: components["schemas"]["Id"];
       name: string;
     };
+    SigninCode: {
+      /** @description Eight letters and digits as XXXX-XXXX */
+      code: string;
+      /** Format: date-time */
+      expiresAt: string;
+    };
     Me: {
       id: components["schemas"]["Id"];
       name: string;
@@ -475,6 +518,54 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  createSigninCode: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Code issued */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SigninCode"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  claimSigninCode: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          code: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Signed in as the person who asked for the code */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["User"];
+        };
       };
       default: components["responses"]["Error"];
     };
