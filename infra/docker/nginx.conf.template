@@ -21,6 +21,11 @@ server {
     location / {
         try_files $uri /index.html;
     }
+    # The image's mime.types has no .webmanifest, so it would go out as octet-stream.
+    location = /manifest.webmanifest {
+        types { }
+        default_type application/manifest+json;
+    }
     location /assets/ {
         try_files $uri =404;
     }
