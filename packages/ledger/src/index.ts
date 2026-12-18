@@ -46,6 +46,30 @@ export function split(total: number, shares: Share[]): Posting[] {
   return parts.map(({ memberId, amount }) => ({ memberId, amount }));
 }
 
+export type Item = { amount: number; memberIds: string[] };
+
+/**
+ * One bill whose lines belong to different people: a salad for one, juice for all. Each line is
+ * split equally among its people and the parts are added up per person. The weights returned are
+ * those amounts, so splitting the bill by them gives each person exactly their lines.
+ */
+export function itemShares(items: Item[]): Share[] {
+  if (items.length === 0) throw new LedgerError("at least one line is required");
+  const owed = new Map<string, number>();
+  for (const item of items) {
+    const parts = split(
+      item.amount,
+      item.memberIds.map((memberId) => ({ memberId, weight: 1 })),
+    );
+    for (const part of parts) {
+      owed.set(part.memberId, (owed.get(part.memberId) ?? 0) + part.amount);
+    }
+  }
+  return [...owed]
+    .filter(([, amount]) => amount > 0)
+    .map(([memberId, amount]) => ({ memberId, weight: amount }));
+}
+
 function merge(postings: Posting[]): Posting[] {
   const byMember = new Map<string, number>();
   for (const p of postings) byMember.set(p.memberId, (byMember.get(p.memberId) ?? 0) + p.amount);
