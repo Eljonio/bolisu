@@ -17,6 +17,9 @@ type Interview = operations["addInterview"]["requestBody"]["content"]["applicati
 
 const hash = (value: string) => createHash("sha256").update(value).digest();
 const token = (bytes: number) => randomBytes(bytes).toString("base64url");
+/** No 0, O, 1 or I, so a code read off one screen is typed right on another. 32 letters: 256 % 32 is 0. */
+const CODE_LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const CODE_MINUTES = 10;
 
 const ENTRY = `
   select e.id, e.seq, e.kind, e.title, e.amount, e.currency, e.payer_id as "payerId",
@@ -122,6 +125,44 @@ export class Store {
       [hash(secret)],
     );
     return rows[0] ?? null;
+  }
+
+  /** A newer code replaces the older one, so only the last code shown works. */
+  async createSigninCode(userId: string): Promise<Schemas["SigninCode"]> {
+    const letters = Array.from(randomBytes(8), (b) => CODE_LETTERS[b % 32]).join("");
+    return transaction(this.#db, async (tx) => {
+      await tx.query("delete from signin_codes where user_id = $1 or expires_at < now()", [userId]);
+      const { rows } = await tx.query<{ expiresAt: Date }>(
+        `insert into signin_codes (code_hash, user_id, expires_at)
+         values ($1, $2, now() + make_interval(mins => $3)) returning expires_at as "expiresAt"`,
+        [hash(letters), userId, CODE_MINUTES],
+      );
+      const expiresAt = rows[0]?.expiresAt;
+      if (!expiresAt) throw new Error("sign-in code was not stored");
+      return {
+        code: `${letters.slice(0, 4)}-${letters.slice(4)}`,
+        expiresAt: expiresAt.toISOString(),
+      };
+    });
+  }
+
+  /** The code is spent by the first claim, even when two devices send it at once. */
+  async claimSigninCode(code: string) {
+    const letters = code.toUpperCase().replace(/[\s-]/g, "");
+    const invalid = new ApiError(400, "code_invalid", "sign-in code is wrong, used or expired");
+    if (!/^[2-9A-HJ-NP-Z]{8}$/.test(letters)) throw invalid;
+    return transaction(this.#db, async (tx) => {
+      const { rows } = await tx.query<Schemas["User"]>(
+        `with spent as (
+           delete from signin_codes where code_hash = $1 and expires_at > now() returning user_id
+         )
+         select u.id, u.name from users u join spent on spent.user_id = u.id`,
+        [hash(letters)],
+      );
+      const user = rows[0];
+      if (!user) throw invalid;
+      return { user, secret: await this.#startSession(tx, user.id) };
+    });
   }
 
   async deleteSession(secret: string): Promise<void> {

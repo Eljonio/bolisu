@@ -9,6 +9,7 @@ export const client = createClient<paths>({ baseUrl: "/" });
 const MESSAGES: Record<string, string> = {
   signin_failed: "Не получилось войти через Google. Попробуйте ещё раз",
   signed_out: "Сначала войдите",
+  code_invalid: "Код не подошёл. Он действует 10 минут и только один раз: получите новый",
   not_found: "Такой страницы или группы нет, либо у вас нет к ней доступа",
   already_reversed: "Эту запись уже отменили или изменили",
   not_editable: "Изменить можно только расход. Перевод отмените и запишите заново",

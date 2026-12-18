@@ -17,6 +17,13 @@ const queries = new QueryClient({
   defaultOptions: { queries: { retry: (count, error) => count < 2 && isTemporary(error) } },
 });
 
+// Only the built site: a worker on the dev server would keep serving old modules.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
